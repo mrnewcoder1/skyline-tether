@@ -47,6 +47,9 @@
   #modes{margin-top:12px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
   #modes button,#invite button{font-size:14px;padding:8px 16px;background:#5fe3d0}
   #invite{display:none;margin-top:12px}
+  #who{margin:10px 0}
+  #name{font-size:16px;padding:9px 12px;border-radius:8px;border:0;width:220px;text-align:center;user-select:text}
+  body.touch #who{margin:4px 0}
   #link{width:min(320px,70vw);padding:8px;border-radius:6px;border:0;user-select:text}
   #status{margin-top:8px;font-size:14px;color:#ffd9a0;min-height:18px}
   body.touch #tips{margin:6px 0}
@@ -101,7 +104,9 @@
     <tr><td>R / Esc</td><td>Restart / pause</td></tr>
   </table>
   <div id="tips">Left stick: walk and climb (push far to sprint)<br>Drag the screen: look around<br>Hold SWING to swing, hold JUMP to web up a wall<br>Turn your phone sideways for more room</div>
+  <div id="who"><input id="name" maxlength="14" placeholder="Your username" autocomplete="off" spellcheck="false"></div>
   <button id="play">PLAY</button>
+  <button id="join" style="display:none">JOIN GAME</button>
   <div id="modes"><button id="coop">TEAM UP WITH FRIENDS</button><button id="versus">FIGHT YOUR FRIENDS</button></div>
   <div id="invite"><input id="link" readonly> <button id="copy">COPY LINK</button></div>
   <div id="status"></div>
@@ -969,7 +974,7 @@ function updateSparks(dt){
 }
 // ---------- playing with friends ----------
 const MAXP = 11;                       // you plus 10 friends
-const net = {on:false, guest:false, mode:'solo', id:0, peers:new Map(), conns:new Map(), host:null, scores:Array(MAXP).fill(0), tick:0};
+const net = {on:false, guest:false, mode:'solo', id:0, peers:new Map(), conns:new Map(), host:null, scores:Array(MAXP).fill(0), names:{}, tick:0};
 let stunT = 0, clock = 0, nextEnemyId = 1;
 reset();
 
@@ -1116,6 +1121,7 @@ function press(code){
 }
 function release(code){ keys[code] = false; lit(code, false); if(code==='KeyE') stopSwing(); }
 addEventListener('keydown', e => {
+  if(e.target.id === 'name' || e.target.id === 'link') return;
   if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
   if(e.repeat) keys[e.code] = true; else press(e.code);
 });
@@ -1506,6 +1512,23 @@ function score(id){
   if(id === net.id) earn(BOUNTY); else toPlayer(id, {t:'pay'});
 }
 
+// names: letters, numbers, spaces, - and _ only, so they are safe to show
+const cleanName = v => typeof v === 'string' ? v.replace(/[^A-Za-z0-9 _-]/g,'').replace(/ +/g,' ').trim().slice(0,14) : '';
+const nameKey = v => v.toLowerCase().replace(/ /g,'');
+const nameOf = id => net.names[id] || `Player ${id+1}`;
+function myName(){
+  const name = cleanName($('name').value);
+  $('name').value = name;
+  if(name.length < 2){ status('Type a username first (at least 2 letters or numbers).'); $('name').focus(); return null; }
+  try { localStorage.setItem('webmaster-name', name); } catch {}
+  return name;
+}
+function tagPeer(q){
+  const text = nameOf(q.player);
+  if(q.tagText === text) return;
+  if(q.tag){ q.f.root.remove(q.tag); q.tag.material.map.dispose(); q.tag.material.dispose(); }
+  q.tagText = text; q.tag = label(text, '#ffffff'); q.tag.position.y = 1.85; q.tag.scale.set(3.2, 0.6, 1); q.f.root.add(q.tag);
+}
 function addPeer(id){
   const look = LOOKS[id], f = figure({suit:look[0], trim:look[1], legs:0x1c2140, eye:look[2]});
   const extra = () => { const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.01), ropeMat); m.visible = false; f.root.add(m); return m; };
@@ -1531,6 +1554,7 @@ function applyState(q, s){
   q.anchor = s[5] ? new V3(num(s[6]), num(s[7]), num(s[8])) : null;
 }
 function drawPeer(q, dt){
+  tagPeer(q);
   const k = damp(16, dt), moved = q.p.clone();
   if(q.p.distanceTo(q.goal) > 25) q.p.copy(q.goal); else q.p.lerp(q.goal, k);
   const flat = Math.hypot(q.p.x-moved.x, q.p.z-moved.z)/Math.max(dt, 1e-3);
@@ -1563,6 +1587,7 @@ function guestEnemies(dt){
   }
 }
 function applyWorld(m){
+  if(m.names && typeof m.names === 'object') net.names = Object.fromEntries(Object.entries(m.names).slice(0,MAXP).map(([k,v]) => [k, cleanName(v)]));
   for(const [key, s] of Object.entries(m.players||{})){
     const id = Number(key);
     if(id !== net.id && id >= 0 && id < MAXP) applyState(net.peers.get(id) || addPeer(id), s);
@@ -1600,7 +1625,7 @@ function updateNet(dt){
     [e.id, e.p.x, e.p.y, e.p.z, e.f.root.rotation.y, e.boss?1:0, e.stun>0?1:0, e.windup>0?1:0, e.ko>0?1:0]);
   const short = v => Math.round(v*100)/100;              // two decimals is plenty
   for(const k in players) players[k] = players[k].map(short);
-  const world = {t:'world', players, enemies:list.map(r => r.map(short)), wave, cleared:raid.cleared, scores:net.scores};
+  const world = {t:'world', players, enemies:list.map(r => r.map(short)), wave, cleared:raid.cleared, scores:net.scores, names:net.names};
   for(const id of net.conns.keys()) toPlayer(id, world);
 }
 function fromGuest(id, m){
@@ -1619,8 +1644,9 @@ function fromGuest(id, m){
 function netLine(){
   if(!net.on) return '';
   const ids = [net.id, ...net.peers.keys()].sort((a,b) => a-b);
-  if(net.mode === 'coop') return `<br><b>Team up:</b> ${ids.length} player${ids.length>1?'s':''} (friends are purple dots)`;
-  return '<br><b>Versus KOs:</b> ' + ids.map(i => `${i===net.id?'You':'P'+(i+1)} ${net.scores[i]}`).join(' · ');
+  const who = i => i===net.id ? `${nameOf(i)} (you)` : nameOf(i);
+  if(net.mode === 'coop') return `<br><b>Team:</b> ${ids.map(who).join(', ')}`;
+  return '<br><b>Versus KOs:</b> ' + ids.map(i => `${who(i)} ${net.scores[i]}`).join(' · ');
 }
 const loadPeer = () => window.Peer ? Promise.resolve() : new Promise((ok, fail) => {
   const tag = document.createElement('script');
@@ -1633,6 +1659,8 @@ function startNet(mode){
   $('modes').style.display = 'none'; respawn();
 }
 async function host(mode){
+  const name = myName(); if(!name) return;
+  net.names = {0:name};
   status('Making your invite link…');
   try { await loadPeer(); } catch { return status('Could not load the friend link. Check your internet.'); }
   const code = 'webmaster-' + [...crypto.getRandomValues(new Uint8Array(9))].map(b => (b%36).toString(36)).join('');
@@ -1645,40 +1673,66 @@ async function host(mode){
     status('Send this link to your friends, then tap PLAY. Keep the game open while they play.');
   });
   peer.on('connection', c => {
-    const id = Array.from({length:MAXP-1}, (_,i) => i+1).find(i => !net.conns.has(i));
-    if(id === undefined) return c.on('open', () => { c.send({t:'full'}); });
-    net.conns.set(id, c);
-    c.on('open', () => { addPeer(id); c.send({t:'hi', id, mode:net.mode}); say('A friend joined!', 2); status('A friend joined. Tap PLAY.'); });
-    c.on('data', m => fromGuest(id, m));
-    c.on('close', () => { net.conns.delete(id); dropPeer(id); say('A friend left', 2); });
-  });
-}
-async function join(code){
-  $('modes').style.display = 'none'; play.style.display = 'none';
-  status('Joining your friend’s game…');
-  try { await loadPeer(); } catch { return status('Could not load the friend link. Check your internet.'); }
-  const lost = text => { status(text); say(text, 4); play.style.display = ''; };
-  const peer = new Peer();
-  peer.on('error', () => lost('Could not join. Ask your friend for a new link.'));
-  peer.on('open', () => {
-    const c = net.host = peer.connect(code, {reliable:true});
-    const slow = setTimeout(() => { if(!net.on) lost('No answer. Is your friend’s game still open?'); }, 15000);
+    let id = null;
     c.on('data', m => {
-      if(m.t === 'full') return lost('That game is full (you plus 10 friends).');
-      if(m.t === 'hi' && Number.isInteger(m.id) && m.id > 0 && m.id < MAXP){
-        clearTimeout(slow); net.id = m.id; net.guest = true; startNet(m.mode === 'versus' ? 'versus' : 'coop');
-        play.style.display = ''; play.textContent = 'PLAY';
-        status(net.mode === 'versus' ? 'Joined! It’s you against your friends.' : 'Joined! Team up against the Rust Crew.');
-      } else if(!net.on) return;
-      else if(m.t === 'world') applyWorld(m);
-      else if(m.t === 'hurt'){ if(takeHit(clamp(num(m.dmg),0,40), num(m.dx,1)*6, num(m.dz,1)*6)) knockedOut(); }
-      else if(m.t === 'pvp') gotPvp(m);
-      else if(m.t === 'pay') earn(BOUNTY);
+      if(id !== null) return fromGuest(id, m);
+      if(!m || m.t !== 'join') return;
+      const wanted = cleanName(m.name);
+      if(wanted.length < 2 || Object.values(net.names).some(n => nameKey(n) === nameKey(wanted))) return c.send({t:'taken'});
+      const free = Array.from({length:MAXP-1}, (_,i) => i+1).find(i => !net.conns.has(i));
+      if(free === undefined) return c.send({t:'full'});
+      id = free; net.conns.set(id, c); net.names[id] = wanted; addPeer(id);
+      c.send({t:'hi', id, mode:net.mode});
+      say(`${wanted} joined!`, 2); status(`${wanted} joined. Tap PLAY.`);
     });
     c.on('close', () => {
-      for(const id of [...net.peers.keys()]) dropPeer(id);
-      net.on = net.guest = false; net.mode = 'solo'; net.id = 0; clearEnemies(); waveT = 5;
-      lost('Your friend ended the game. You’re playing solo now.');
+      if(id === null) return;
+      say(`${nameOf(id)} left`, 2); net.conns.delete(id); delete net.names[id]; dropPeer(id);
+    });
+  });
+}
+// a friend who opened an invite link: pick a username, then join
+function join(code){
+  $('modes').style.display = 'none'; play.style.display = 'none';
+  const go = $('join'); go.style.display = '';
+  status('Pick a username, then tap JOIN GAME.');
+  let c = null;
+  const ask = name => { status('Joining your friend’s game…'); c.send({t:'join', name}); };
+  const lost = text => { status(text); say(text, 4); play.style.display = ''; go.style.display = 'none'; };
+  go.addEventListener('click', async () => {
+    const name = myName(); if(!name) return;
+    if(c?.open) return ask(name);
+    if(c) return;                               // still connecting
+    c = {open:false};
+    status('Joining your friend’s game…');
+    try { await loadPeer(); } catch { return lost('Could not load the friend link. Check your internet.'); }
+    const peer = new Peer();
+    peer.on('error', () => lost('Could not join. Ask your friend for a new link.'));
+    peer.on('open', () => {
+      c = net.host = peer.connect(code, {reliable:true});
+      const slow = setTimeout(() => lost('No answer. Is your friend’s game still open?'), 15000);
+      c.on('open', () => ask(myName() || name));
+      c.on('data', m => {
+        clearTimeout(slow);
+        if(m.t === 'taken') return status('Someone in this game already has that username. Type a different one.');
+        if(m.t === 'full') return lost('That game is full (you plus 10 friends).');
+        if(m.t === 'hi' && Number.isInteger(m.id) && m.id > 0 && m.id < MAXP){
+          net.id = m.id; net.guest = true; net.names = {[m.id]:cleanName($('name').value)}; startNet(m.mode === 'versus' ? 'versus' : 'coop');
+          go.style.display = 'none'; $('name').disabled = true; play.style.display = ''; play.textContent = 'PLAY';
+          status(net.mode === 'versus' ? 'Joined! It’s you against your friends.' : 'Joined! Team up against the Rust Crew.');
+        } else if(!net.on) return;
+        else if(m.t === 'world') applyWorld(m);
+        else if(m.t === 'hurt'){ if(takeHit(clamp(num(m.dmg),0,40), num(m.dx,1)*6, num(m.dz,1)*6)) knockedOut(); }
+        else if(m.t === 'pvp') gotPvp(m);
+        else if(m.t === 'pay') earn(BOUNTY);
+      });
+      c.on('close', () => {
+        clearTimeout(slow);
+        for(const id of [...net.peers.keys()]) dropPeer(id);
+        net.on = net.guest = false; net.mode = 'solo'; net.id = 0; net.names = {}; clearEnemies(); waveT = 5;
+        $('name').disabled = false;
+        lost('Your friend ended the game. You’re playing solo now.');
+      });
     });
   });
 }
@@ -1688,6 +1742,7 @@ $('copy').addEventListener('click', () => {
   $('link').select();
   navigator.clipboard?.writeText($('link').value).then(() => status('Link copied. Send it to your friends.'), () => {});
 });
+try { $('name').value = cleanName(localStorage.getItem('webmaster-name') || ''); } catch {}
 const room = new URLSearchParams(location.search).get('room');
 if(room && /^webmaster-[a-z0-9]{9}$/.test(room)) join(room);
 
