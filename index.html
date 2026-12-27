@@ -241,7 +241,7 @@ let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const buildings = [], cells = [];     // building outlines, and the solid boxes in each block
 const ROOM = 10;                        // ceiling height inside the lair
-const SPACING = 46, N = 16, LIMIT = SPACING*(N+0.5);
+const SPACING = 46, N = 32, LIMIT = SPACING*(N+0.5);
 
 function canvasTex(size, draw){
   const c = document.createElement('canvas'); c.width = c.height = size;
@@ -293,11 +293,13 @@ function shopfront(light, awning){
 }
 const shopMats = [['#ffc47a','#c8453c'],['#8fe6d8','#27685f'],['#ff9db4','#6b3a78'],['#cfe0ff','#31518f']].map(c => shopfront(...c));
 
+// ghost = work out where buildings are without drawing them yet
+let ghost = false;
 function mesh(geo, m, x, y, z, parent=scene, cast=true){
   const o = new THREE.Mesh(geo, m); o.position.set(x,y,z);
   o.castShadow = cast; o.receiveShadow = true; parent.add(o); return o;
 }
-const box = (w,h,d,m,x,y,z,parent,cast) => mesh(new THREE.BoxGeometry(w,h,d), m, x,y,z, parent, cast);
+const box = (w,h,d,m,x,y,z,parent,cast) => ghost ? null : mesh(new THREE.BoxGeometry(w,h,d), m, x,y,z, parent, cast);
 
 function addLairTower(cx, cz, w, d, h, villain, tint){
   const wm = wallMats[tint ? (rnd()*wallMats.length)|0 : villain?5:4], shell = std(villain?0x3a1a20:0x232a48,{roughness:0.6, metalness:0.2});
@@ -329,11 +331,13 @@ function addLairTower(cx, cz, w, d, h, villain, tint){
   buildings.push(whole); cells.push(solids);
 }
 const DOOR = 6, DOORH = 4.2, T = 0.8;                // doorway width and height, wall thickness
+const warnMat = new THREE.MeshBasicMaterial({color:0xff3030});
 const floorMat = std(0x56506a), doorMat = std(0xffd27a,{emissive:0xffc466, emissiveIntensity:1.1});
 // inside walls: plain, warm colours that stay readable without real lights
 const roomMats = [0x9c7b66,0x5f7f8c,0x8a6f9c,0x6f8f6a].map(c => std(c,{emissive:c, emissiveIntensity:0.22}));
 const ceilMat = std(0xd8d2c4,{emissive:0xd8d2c4, emissiveIntensity:0.18});
 function face(w, h, mat, x, y, z, rx, ry){
+  if(ghost) return;
   const o = mesh(new THREE.PlaneGeometry(w, h), mat, x, y, z, scene, false);
   o.rotation.set(rx, ry, 0);
 }
@@ -342,6 +346,7 @@ function addBuilding(cx, cz, w, d, h, open=true){
   const floorH = open ? ROOM : 0;
   // a box whose windows stay the same size however big it is
   const panel = (bw, bh, bd, mat, x, y, z, tile, cast) => {
+    if(ghost) return;
     const geo = new THREE.BoxGeometry(bw, bh, bd), uv = geo.attributes.uv, n = geo.attributes.normal;
     for(let i=0;i<uv.count;i++){
       const across = Math.abs(n.getX(i)) > 0.5 ? bd : bw;
@@ -387,16 +392,16 @@ function addBuilding(cx, cz, w, d, h, open=true){
   box(w+0.8, 0.5, d+0.8, trimMat, cx, h-0.3, cz);
   box(w-0.6, 0.1, d-0.6, roofMat, cx, h, cz, scene, false);
   if(rnd() < 0.5) box(3, 1.6, 3, metalMat, cx+w*0.22, h+0.8, cz-d*0.2);
-  if(rnd() < 0.3){
+  if(rnd() < 0.3 && !ghost){
     mesh(new THREE.CylinderGeometry(2,2,3.2,12), woodMat, cx-w*0.22, h+3.2, cz+d*0.2);
     mesh(new THREE.ConeGeometry(2.3,1.3,12), roofMat, cx-w*0.22, h+5.4, cz+d*0.2);
     box(2.6,1.6,2.6, roofMat, cx-w*0.22, h+0.8, cz+d*0.2);
   }
   if(h > 70){
     box(0.25, 10, 0.25, metalMat, cx, h+5, cz);
-    mesh(new THREE.SphereGeometry(0.35,8,8), new THREE.MeshBasicMaterial({color:0xff3030}), cx, h+10, cz, scene, false);
+    if(!ghost) mesh(new THREE.SphereGeometry(0.35,8,8), warnMat, cx, h+10, cz, scene, false);
   }
-  buildings.push(solid);
+  if(ghost) buildings.push(solid);
   return solids;
 }
 const firstPiece = scene.children.length;
@@ -413,6 +418,8 @@ function fillBlock(cx, cz){
   }
   return [[-1,-1],[1,-1],[-1,1],[1,1]].flatMap(([x,z]) => addBuilding(cx+x*OFF, cz+z*OFF, HALF, HALF, height()));
 }
+const blockSeed = (i,j) => ((((i+100)*73856093) ^ ((j+100)*19349663)) >>> 0) % 2147483646 + 1;
+const special = (i,j) => (i===1 && j===-2) || (i===-2 && j===1) || SHOP.some(it => it.cell[0]===i && it.cell[1]===j);
 for(let i=-N;i<=N;i++) for(let j=-N;j<=N;j++){
   if(i===1 && j===-2) addLairTower(i*SPACING, j*SPACING, 30, 30, 160);
   else if(i===-2 && j===1) addLairTower(i*SPACING, j*SPACING, 30, 30, 150, true);
@@ -420,16 +427,13 @@ for(let i=-N;i<=N;i++) for(let j=-N;j<=N;j++){
     const it = SHOP.find(it => it.cell[0]===i && it.cell[1]===j);
     addLairTower(i*SPACING, j*SPACING, 28, 28, 34 + rnd()*30, false, it.color);
   }
-  else cells.push(fillBlock(i*SPACING, j*SPACING));
+  else { seed = blockSeed(i,j); ghost = true; cells.push(fillBlock(i*SPACING, j*SPACING)); ghost = false; }
 }
-// skyline past the edge of the play area, so the city has no empty border (scenery only)
-const solidCount = buildings.length;
-for(let i=-N-4;i<=N+4;i++) for(let j=-N-4;j<=N+4;j++)
-  if(Math.abs(i)>N || Math.abs(j)>N) addBuilding(i*SPACING, j*SPACING, BLOCK+1, BLOCK+1, height(), false);
-buildings.length = solidCount;
 const chunks = [];
-{ const groups = new Map();
-  for(const o of scene.children.slice(firstPiece).filter(o => o.isMesh && !o.material.transparent)){
+// join everything added since `from` into one piece per colour
+function mergeNew(from){
+  const groups = new Map(), parts = [];
+  for(const o of scene.children.slice(from).filter(o => o.isMesh && !o.material.transparent)){
     const key = [o.material.uuid, o.castShadow, Math.round(o.position.x/(SPACING*4)), Math.round(o.position.z/(SPACING*4))].join();
     if(!groups.has(key)) groups.set(key, []);
     groups.get(key).push(o);
@@ -437,10 +441,12 @@ const chunks = [];
   for(const list of groups.values()){
     const geos = list.map(o => { o.updateMatrix(); scene.remove(o); return o.geometry.applyMatrix4(o.matrix); });
     const part = mesh(mergeGeometries(geos), list[0].material, 0,0,0, scene, list[0].castShadow);
-    part.geometry.computeBoundingSphere(); chunks.push(part);
+    part.geometry.computeBoundingSphere(); parts.push(part);
     geos.forEach(g => g.dispose());
   }
+  return parts;
 }
+chunks.push(...mergeNew(firstPiece));            // lair, villain base and shops are always there
 const lair = cells[(1+N)*(2*N+1) + (-2+N)][0].whole;
 const LX = SPACING, LZ = -2*SPACING, LH = lair.max[1];
 { // open-sided hideout on the roof
@@ -567,18 +573,48 @@ function instances(geo, m, list, cast=true){
   list.forEach((p,i) => { dummy.position.set(...p); dummy.rotation.set(0,0,0); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); });
   im.castShadow = cast; scene.add(im); return im;
 }
-const lamps = [], trees = [];
-for(let i=-N;i<=N;i++) for(let j=-N;j<=N;j++){
-  for(const [sx,sz] of [[1,1],[-1,-1]]) lamps.push([i*SPACING+sx*15.8, 0, j*SPACING+sz*15.8]);
-  for(const [sx,sz] of [[1,-1],[-1,1]]) trees.push([i*SPACING+sx*15.6, 0, j*SPACING+sz*15.6]);
+const lampPole = new THREE.CylinderGeometry(0.12,0.16,6,6).translate(0,3,0), lampBulb = new THREE.SphereGeometry(0.42,8,8).translate(0,6.1,0);
+const trunk = new THREE.CylinderGeometry(0.2,0.3,2,6).translate(0,1,0), leaves = new THREE.IcosahedronGeometry(1.5,1).translate(0,2.9,0);
+const bulbMat = std(0x222222,{emissive:0xffd9a0, emissiveIntensity:2.5}), leafMat = std(0x3f8f5a,{flatShading:true});
+const CH = 4, CHW = CH*SPACING, NEAR = 650, DROP = 950, built = new Map();
+function buildChunk(ci, cj){
+  const keep = seed, from = scene.children.length, lamps = [], trees = [];
+  for(let i=ci*CH;i<ci*CH+CH;i++) for(let j=cj*CH;j<cj*CH+CH;j++){
+    if(Math.abs(i)>N+4 || Math.abs(j)>N+4) continue;
+    seed = blockSeed(i,j);
+    if(Math.abs(i)>N || Math.abs(j)>N){ addBuilding(i*SPACING, j*SPACING, BLOCK+1, BLOCK+1, height(), false); continue; }  // skyline
+    for(const [sx,sz] of [[1,1],[-1,-1]]) lamps.push([i*SPACING+sx*15.8, 0, j*SPACING+sz*15.8]);
+    for(const [sx,sz] of [[1,-1],[-1,1]]) trees.push([i*SPACING+sx*15.6, 0, j*SPACING+sz*15.6]);
+    if(!special(i,j)) fillBlock(i*SPACING, j*SPACING);
+  }
+  const parts = mergeNew(from), props = [];
+  if(lamps.length) props.push(instances(lampPole, metalMat, lamps), instances(lampBulb, bulbMat, lamps, false),
+                              instances(trunk, woodMat, trees), instances(leaves, leafMat, trees));
+  seed = keep;
+  return {parts, props};
 }
-instances(new THREE.CylinderGeometry(0.12,0.16,6,6).translate(0,3,0), metalMat, lamps);
-instances(new THREE.SphereGeometry(0.42,8,8).translate(0,6.1,0), std(0x222222,{emissive:0xffd9a0, emissiveIntensity:2.5}), lamps, false);
-instances(new THREE.CylinderGeometry(0.2,0.3,2,6).translate(0,1,0), woodMat, trees);
-instances(new THREE.IcosahedronGeometry(1.5,1).translate(0,2.9,0), std(0x3f8f5a,{flatShading:true}), trees);
+const cityAt = {x:1e9, z:1e9};
+function updateCity(x, z){
+  const jumped = Math.hypot(x-cityAt.x, z-cityAt.z) > 150; cityAt.x = x; cityAt.z = z;
+  const lo = Math.floor((-N-4)/CH), hi = Math.floor((N+4)/CH), wanted = [];
+  const away = (ci,cj) => Math.hypot((ci*CH+1.5)*SPACING - x, (cj*CH+1.5)*SPACING - z) - CHW*0.75;
+  for(let ci=lo;ci<=hi;ci++) for(let cj=lo;cj<=hi;cj++){
+    const d = away(ci,cj), key = ci+','+cj, c = built.get(key);
+    if(c){
+      if(d > DROP){
+        for(const o of c.parts){ scene.remove(o); o.geometry.dispose(); }
+        for(const o of c.props){ scene.remove(o); o.dispose(); }
+        built.delete(key);
+      } else for(const o of [...c.parts, ...c.props]) o.visible = d < NEAR;
+    } else if(d < NEAR) wanted.push([d, ci, cj, key]);
+  }
+  wanted.sort((a,b) => a[0]-b[0]);
+  for(const [, ci, cj, key] of jumped ? wanted : wanted.slice(0,1)) built.set(key, buildChunk(ci, cj));
+}
+updateCity(23, 23);
 
 const cars = [];
-for(let k=0;k<450;k++){
+for(let k=0;k<900;k++){
   const line = ((rnd()*(2*N))|0) - N + 0.5, alongX = k%2===0, dir = rnd()<0.5?1:-1;
   cars.push({line:line*SPACING + dir*2.8, alongX, dir, s:(rnd()*2-1)*LIMIT, v:9+rnd()*9});
 }
@@ -1625,6 +1661,7 @@ function animate(dt){
   camera.fov += (68 + Math.min(22, Math.max(0, speed-16)*0.45) - camera.fov)*damp(5, dt);
   camera.updateProjectionMatrix();
   sky.position.copy(camera.position);
+  updateCity(camera.position.x, camera.position.z);
   for(const c of chunks){ const b = c.geometry.boundingSphere; c.visible = Math.hypot(b.center.x-camera.position.x, b.center.z-camera.position.z) - b.radius < 650; }
   sun.position.copy(viewP).addScaledVector(sunDir, 220); sun.target.position.copy(viewP);
 }
@@ -1700,7 +1737,7 @@ renderer.setAnimationLoop(now => {
 const LOOKS = [[0x17b3a3,0xff8a1f,0xffb020],[0x7a4fd8,0xffd23f,0x9fe8ff],[0x5fae2e,0xf2f2f2,0xfff16a],[0xd8478f,0x27d3ff,0xffffff],
   [0xd9483b,0xfff0c0,0xffd9a0],[0x2f6fe0,0x7dffb0,0xaad4ff],[0xe0901f,0x2b2b40,0xffe680],[0x9aa4b2,0xff5a5a,0xff8080],
   [0x1f8a6a,0xffa0d0,0xc0ffe0],[0x5a3fa0,0x7dff5a,0xe0c0ff],[0x8a5a34,0x5fd8ff,0xfff0d0]];
-const num = (v, lim=1000) => Number.isFinite(v) ? clamp(v, -lim, lim) : 0;
+const num = (v, lim=2000) => Number.isFinite(v) ? clamp(v, -lim, lim) : 0;
 const open = c => c && c.open;
 const toHost = m => { if(open(net.host)) net.host.send(m); };
 const toPlayer = (id, m) => { const c = net.conns.get(id); if(open(c)) c.send(m); };
