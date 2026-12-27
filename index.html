@@ -50,17 +50,22 @@
   #link{width:min(320px,70vw);padding:8px;border-radius:6px;border:0;user-select:text}
   #status{margin-top:8px;font-size:14px;color:#ffd9a0;min-height:18px}
   body.touch #tips{margin:6px 0}
+  #cash{font-size:26px;font-weight:800;color:#ffd23f}
+  #pay{position:fixed;left:50%;top:40%;transform:translateX(-50%);font-size:28px;font-weight:800;color:#8dff6a;text-shadow:0 2px 6px #000;pointer-events:none;opacity:0;transition:opacity .3s}
+  #buy{display:none;position:fixed;left:50%;bottom:16%;transform:translateX(-50%);z-index:2;pointer-events:auto;white-space:nowrap;font-size:15px}
+  body.touch #cash{font-size:18px}
 </style>
 <script type="importmap">{"imports":{
   "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
   "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
 <body>
-<div id="hud"><div id="hp"><div id="hpfill"></div></div><div id="info"></div></div>
+<div id="hud"><div id="hp"><div id="hpfill"></div></div><div id="cash">$0</div><div id="info"></div></div>
 <canvas id="map" width="320" height="320"></canvas>
 <div id="msg"></div>
 <div id="cross"></div>
 <div id="flash"></div>
+<div id="pay"></div>
 <div id="pad">
   <div id="stick"><div id="nub"></div></div>
   <button data-key="KeyQ" style="right:92px;bottom:24px"><b>Q</b>PUNCH</button>
@@ -73,9 +78,10 @@
   <button data-key="KeyG" style="right:168px;bottom:112px"><b>G</b>STUN</button>
   <button id="pausebtn" data-key="Escape" style="right:112px;top:8px;width:44px;height:44px">II</button>
 </div>
+<button id="buy" data-buy></button>
 <div id="menu"><div id="card">
   <h1>WEB MASTER WITH FRIENDS</h1>
-  <div>Swing the city, beat the Rust Crew, grab the beacons.</div>
+  <div>Earn $10 for every bad guy and spend it at 10 shop bases.</div>
   <table>
     <tr><td>Mouse / arrows</td><td>Look</td></tr>
     <tr><td>W A S D</td><td>Walk and run (Shift sprints)</td></tr>
@@ -88,6 +94,7 @@
     <tr><td>Z</td><td>Backflip into a kick</td></tr>
     <tr><td>V or right click</td><td>Web a bad guy, or zip to a wall</td></tr>
     <tr><td>Swing into them</td><td>Flying kick</td></tr>
+    <tr><td>B</td><td>Buy the item in a shop (gold dots on the map)</td></tr>
     <tr><td>G</td><td>Stun pods (get them in the lair)</td></tr>
     <tr><td>R / Esc</td><td>Restart / pause</td></tr>
   </table>
@@ -166,6 +173,32 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight); composer.setSize(innerWidth, innerHeight);
 });
 
+// ---------- money, shop items and saving ----------
+const BOUNTY = 10, SAVE = 'webmaster-save';
+const SHOP = [   // each price is double the one before; cell = which city block the base is on
+  {id:'sword',  name:'SWORD',         cell:[0,0],   color:0xd0e4ff, info:'Punches do more damage'},
+  {id:'shield', name:'SHIELD',        cell:[2,0],   color:0x4db8ff, info:'Bad guys hurt you less'},
+  {id:'speed',  name:'SPEED BOOTS',   cell:[0,2],   color:0x9dff57, info:'Run much faster'},
+  {id:'jump',   name:'JUMP BOOTS',    cell:[-2,-2], color:0xffe14a, info:'Jump much higher'},
+  {id:'heart',  name:'HEART ARMOR',   cell:[3,-3],  color:0xff5a7a, info:'Health bar goes up to 150'},
+  {id:'hammer', name:'HAMMER',        cell:[4,2],   color:0xff8a1f, info:'Kicks smash much harder'},
+  {id:'charm',  name:'HEALING CHARM', cell:[-4,0],  color:0x5fffc0, info:'Heal much faster'},
+  {id:'thunder',name:'THUNDER FIST',  cell:[0,-5],  color:0xb48cff, info:'Third punch zaps everyone close'},
+  {id:'robot',  name:'ROBOT BUDDY',   cell:[-5,4],  color:0x27d3ff, info:'A drone that zaps bad guys for you'},
+  {id:'gold',   name:'GOLDEN ARMOR',  cell:[6,6],   color:0xffd23f, info:'Half damage, double strength'},
+].map((it,i) => ({...it, price:100 * 2**i}));
+let money = 0; const owned = {};
+try { const d = JSON.parse(localStorage.getItem(SAVE));
+  money = Math.max(0, Math.floor(d.money) || 0); for(const it of SHOP) owned[it.id] = !!d.owned?.[it.id];
+} catch {}
+function save(){ try { localStorage.setItem(SAVE, JSON.stringify({money, owned})); } catch {} }
+const maxHp = () => owned.heart ? 150 : 100;
+let payTimer = 0, payTo = 0;
+function earn(n){
+  money += n; save(); payTimer = 1.2;
+  $('pay').textContent = `+$${n}`; $('pay').style.opacity = 1;
+}
+
 // ---------- city ----------
 let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -229,9 +262,9 @@ function mesh(geo, m, x, y, z, parent=scene, cast=true){
 }
 const box = (w,h,d,m,x,y,z,parent,cast) => mesh(new THREE.BoxGeometry(w,h,d), m, x,y,z, parent, cast);
 
-function addLairTower(cx, cz, w, d, h, villain){
-  const wm = wallMats[villain?5:4], shell = std(villain?0x3a1a20:0x232a48,{roughness:0.6, metalness:0.2});
-  const color = villain ? 0xff3b30 : 0x17b3a3;
+function addLairTower(cx, cz, w, d, h, villain, tint){
+  const wm = wallMats[tint ? (rnd()*wallMats.length)|0 : villain?5:4], shell = std(villain?0x3a1a20:0x232a48,{roughness:0.6, metalness:0.2});
+  const color = tint ?? (villain ? 0xff3b30 : 0x17b3a3);
   const up = h - ROOM, geo = new THREE.BoxGeometry(w, up, d);
   const uv = geo.attributes.uv;
   for(let i=0;i<uv.count;i++) uv.setXY(i, uv.getX(i)*2, uv.getY(i)*Math.round(up/4)/4);
@@ -255,7 +288,7 @@ function addLairTower(cx, cz, w, d, h, villain){
   box(10.8, 0.4, 0.3, glow, cx, 8.2, z1+0.1, scene, false);
   for(const x of [-9,0,9]) box(0.5, 0.1, d-4, glow, cx+x, ROOM-0.1, cz, scene, false);
   box(w-2, 0.08, d-2, std(villain?0x4a2b30:0x3a4266,{roughness:0.35, metalness:0.4}), cx, 0.05, cz, scene, false);
-  for(const z of [-7,7]){ const l = new THREE.PointLight(villain?0xffa08a:0xbfe8ff, 220, 34, 1.8); l.position.set(cx, ROOM-2, cz+z); scene.add(l); }
+  if(!tint) for(const z of [-7,7]){ const l = new THREE.PointLight(villain?0xffa08a:0xbfe8ff, 220, 34, 1.8); l.position.set(cx, ROOM-2, cz+z); scene.add(l); }
   buildings.push(whole); cells.push(solids);
 }
 function addBuilding(cx, cz, w, d, h){
@@ -291,6 +324,10 @@ for(let i=-N;i<=N;i++) for(let j=-N;j<=N;j++){
   const h = 20 + Math.pow(rnd(),1.6)*85;
   if(i===1 && j===-2) addLairTower(i*SPACING, j*SPACING, 30, 30, 160);
   else if(i===-2 && j===1) addLairTower(i*SPACING, j*SPACING, 30, 30, 150, true);
+  else if(SHOP.some(it => it.cell[0]===i && it.cell[1]===j)){
+    const it = SHOP.find(it => it.cell[0]===i && it.cell[1]===j);
+    addLairTower(i*SPACING, j*SPACING, 28, 28, 34 + rnd()*30, false, it.color);
+  }
   else addBuilding(i*SPACING, j*SPACING, w, d, h);
 }
 { const groups = new Map();
@@ -367,7 +404,7 @@ function updateRaid(dt){
   }
   if(raid.fighting){
     if(enemies.length) return;
-    raid.fighting = false; raid.cleared++; raid.pause = 2.5; hp = Math.min(100, hp+35);
+    raid.fighting = false; raid.cleared++; raid.pause = 2.5; hp = Math.min(maxHp(), hp+35);
     if(raid.cleared >= RAIDS){
       raid.active = false; waveT = 15;
       say('YOU WIN! All 20 raids beaten — the Rust Crew is finished', 6);
@@ -389,11 +426,12 @@ function knockedOut(){
   if(net.on){ say('Knocked out! Back you come', 2); respawn(); return; }
   if(!raid.active){ const beaten = raid.cleared; say('You got knocked out — try again', 3); reset(); raid.cleared = beaten; return; }
   clearEnemies(); raid.active = raid.fighting = false; waveT = 12;
-  P.set(BX, H, BZ+21); prevP.copy(P); viewP.copy(P); V.set(0,0,0); yaw = 0; attack = flip = null; hp = 100;
+  P.set(BX, H, BZ+21); prevP.copy(P); viewP.copy(P); V.set(0,0,0); yaw = 0; attack = flip = null; hp = maxHp();
   say(`Knocked out! Walk back in to retry raid ${raid.cleared+1}`, 4);
 }
+const shopAt = p => SHOP.find(it => Math.abs(p.x-it.cell[0]*SPACING) < 14 && Math.abs(p.z-it.cell[1]*SPACING) < 14);
 const overLair = p => Math.abs(p.x-LX) < 15 && Math.abs(p.z-LZ) < 15;
-const indoors = () => (overLair(P) || overBase(P)) && P.y < ROOM;
+const indoors = () => (overLair(P) || overBase(P) || !!shopAt(P)) && P.y < ROOM;
 const inLair = () => overLair(P) && (P.y > LH || P.y < ROOM);
 let wasInLair = false;
 // only the buildings in the cells around a point
@@ -644,6 +682,80 @@ const gadgets = [
   return {kind, name, info, item, x:LX+x, z:LZ+z};
 });
 { const sign = label("WEB MASTER'S LAIR", '#5fffe0'); sign.position.set(LX, 9.3, LZ+16); sign.scale.set(11, 2, 1); scene.add(sign); }
+// one lamp that moves to whichever shop you are standing in
+const shopLight = new THREE.PointLight(0xfff0dd, 0, 40, 1.6); scene.add(shopLight);
+function shopModel(it){
+  const g = new THREE.Group(), glow = glowMat(it.color, 1.2);
+  const add = (geo,m,x=0,y=0,z=0) => mesh(geo, m, x,y,z, g, false);
+  if(it.id==='sword'){ add(new THREE.BoxGeometry(0.16,1.8,0.05), glow, 0,0.35); add(new THREE.BoxGeometry(0.6,0.12,0.14), metalMat, 0,-0.6); add(new THREE.CylinderGeometry(0.07,0.07,0.4,8), woodMat, 0,-0.85); }
+  else if(it.id==='shield'){ add(new THREE.CylinderGeometry(0.8,0.8,0.15,6), glow).rotation.x = Math.PI/2; add(new THREE.SphereGeometry(0.22,10,8), metalMat, 0,0,0.1); }
+  else if(it.id==='speed' || it.id==='jump') for(const x of [-0.4,0.4]){ add(new THREE.BoxGeometry(0.4,0.7,0.4), glow, x,0.1); add(new THREE.BoxGeometry(0.4,0.28,0.8), metalMat, x,-0.35,0.2); }
+  else if(it.id==='heart'){ for(const x of [-0.28,0.28]) add(new THREE.SphereGeometry(0.42,14,10), glow, x,0.25); add(new THREE.ConeGeometry(0.66,0.9,16), glow, 0,-0.28).rotation.x = Math.PI; }
+  else if(it.id==='hammer'){ add(new THREE.BoxGeometry(1.2,0.6,0.6), glow, 0,0.6); add(new THREE.CylinderGeometry(0.09,0.09,1.5,8), woodMat, 0,-0.35); }
+  else if(it.id==='charm'){ add(new THREE.TorusGeometry(0.6,0.12,10,24), glow); add(new THREE.OctahedronGeometry(0.3), glow); }
+  else if(it.id==='thunder'){ add(new THREE.BoxGeometry(0.8,0.8,0.8), glow); for(const x of [-0.7,0.7]) add(new THREE.OctahedronGeometry(0.22), glow, x,0.4); }
+  else if(it.id==='robot'){ add(new THREE.SphereGeometry(0.5,16,12), metalMat); add(new THREE.SphereGeometry(0.18,10,8), glow, 0,0,0.42); add(new THREE.TorusGeometry(0.75,0.07,8,24), glow).rotation.x = Math.PI/2; }
+  else { add(new THREE.CylinderGeometry(0.6,0.4,1.1,8), glow); for(const x of [-0.7,0.7]) add(new THREE.SphereGeometry(0.3,10,8), glow, x,0.4); }
+  return g;
+}
+for(const it of SHOP){
+  const x = it.cell[0]*SPACING, z = it.cell[1]*SPACING;
+  box(3,1.2,3, std(0x141a30,{metalness:0.5, roughness:0.4}), x, 0.6, z-5);
+  box(3.2,0.15,3.2, glowMat(it.color), x, 1.25, z-5, scene, false);
+  it.item = shopModel(it); it.item.position.set(x, 2.8, z-5); scene.add(it.item);
+  const tag = label(`${it.name}  $${it.price}`, '#ffd23f'); tag.position.set(x, 5, z-5); tag.scale.set(7, 1.3, 1); scene.add(tag);
+  const sign = label(`SHOP: ${it.name} $${it.price}`, '#5fffe0'); sign.position.set(x, 9.2, z+15); sign.scale.set(11, 2, 1); scene.add(sign);
+}
+// what you see on the hero after buying
+const wear = {};
+const gearMesh = (id, parent, geo, m, x,y,z) => { const o = mesh(geo, m, x,y,z, parent, false); o.visible = false; (wear[id] ||= []).push(o); return o; };
+gearMesh('sword', hero.aR[1], new THREE.BoxGeometry(0.08,0.06,1.2), glowMat(0xd0e4ff,0.8), 0,-0.43,-0.6);
+gearMesh('shield', hero.aL[1], new THREE.CylinderGeometry(0.36,0.36,0.07,6), glowMat(0x4db8ff,0.6), -0.14,-0.2,0).rotation.z = Math.PI/2;
+for(const leg of [hero.lL, hero.lR]){
+  gearMesh('speed', leg[1], new THREE.TorusGeometry(0.11,0.025,8,16), glowMat(0x9dff57), 0,-0.34,0).rotation.x = Math.PI/2;
+  gearMesh('jump', leg[1], new THREE.TorusGeometry(0.11,0.025,8,16), glowMat(0xffe14a), 0,-0.22,0).rotation.x = Math.PI/2;
+}
+gearMesh('heart', hero.body, new THREE.OctahedronGeometry(0.09), glowMat(0xff5a7a), 0,0.3,-0.25);
+gearMesh('hammer', hero.body, new THREE.BoxGeometry(0.46,0.24,0.22), glowMat(0xff8a1f,0.7), -0.2,0.55,0.34);
+gearMesh('charm', hero.body, new THREE.TorusGeometry(0.11,0.025,8,16), glowMat(0x5fffc0), 0,0.68,-0.1);
+for(const arm of [hero.aL, hero.aR]) gearMesh('thunder', arm[1], new THREE.OctahedronGeometry(0.13), glowMat(0xb48cff), 0,-0.45,0);
+const drone = new THREE.Group(); scene.add(drone); drone.visible = false;
+mesh(new THREE.SphereGeometry(0.26,14,10), metalMat, 0,0,0, drone, false);
+mesh(new THREE.TorusGeometry(0.4,0.04,8,20), glowMat(0x27d3ff), 0,0,0, drone, false).rotation.x = Math.PI/2;
+const suitMats = new Map(); hero.root.traverse(o => { if(o.material?.map === weave) suitMats.set(o.material, o.material.color.getHex()); });
+let droneT = 0, zapT = 0;
+const zap = makeRope();
+function nearShop(){
+  const it = shopAt(P);
+  return it && P.y < ROOM && Math.hypot(P.x-it.cell[0]*SPACING, P.z-(it.cell[1]*SPACING-5)) < 9 ? it : null;
+}
+function buy(){
+  const it = nearShop(); if(!playing || !it) return;
+  if(owned[it.id]) return say(`You already own the ${it.name}`, 1.5);
+  if(money < it.price) return say(`You need $${it.price - money} more`, 2);
+  money -= it.price; owned[it.id] = true; if(it.id==='heart') hp = maxHp(); save();
+  burst(it.item.position); say(`${it.name}! ${it.info}`, 3);
+}
+function updateShop(dt){
+  const here = shopAt(P);
+  shopLight.intensity = here && P.y < ROOM ? 260 : 0;
+  if(here) shopLight.position.set(here.cell[0]*SPACING, ROOM-2, here.cell[1]*SPACING);
+  for(const it of SHOP){ it.item.rotation.y += dt*1.1; it.item.visible = !owned[it.id]; }
+  for(const [id, list] of Object.entries(wear)) list.forEach(o => o.visible = !!owned[id]);
+  for(const [m, c] of suitMats) m.color.setHex(owned.gold ? 0xffc933 : c);
+  const it = nearShop(), btn = $('buy');
+  btn.style.display = it && !owned[it.id] ? 'block' : 'none';
+  if(it && !owned[it.id]) btn.textContent = money >= it.price ? `B · BUY ${it.name} $${it.price}` : `${it.name} $${it.price} (need $${it.price-money} more)`;
+  payTimer -= dt; if(payTimer <= 0) $('pay').style.opacity = 0;
+  drone.visible = !!owned.robot; zapT -= dt; droneT -= dt;
+  drone.position.set(viewP.x + Math.sin(clock*2)*1.6, viewP.y + 1.8, viewP.z + Math.cos(clock*2)*1.6);
+  if(owned.robot && droneT <= 0 && net.mode !== 'versus'){
+    const e = nearestSeen(14);
+    if(e){ droneT = 2; zapT = 0.15; stretch(zap, drone.position, e.p); hitEnemy(e, 1, 4); }
+  }
+  if(zapT <= 0) zap.visible = false;
+}
+
 // what the hero wears once picked up
 const worn = [];
 for(const arm of [hero.aL, hero.aR]){
@@ -692,7 +804,7 @@ function say(text, sec=2){ $('msg').textContent = text; $('msg').style.opacity =
 function reset(){
   P.set(SPACING/2, H, SPACING/2); prevP.copy(P); viewP.copy(P); V.set(0,0,0);
   yaw = 0; pitch = 0.08; grounded = true;
-  wall = tether = zip = attack = flip = null; got = 0; time = 0; hp = 100; knocked = 0; wave = 0; waveT = 2;
+  wall = tether = zip = attack = flip = null; got = 0; time = 0; hp = maxHp(); knocked = 0; wave = 0; waveT = 2;
   clearEnemies(); raid.cleared = 0; raid.active = raid.fighting = false;
   beacons.forEach(b => b.visible = true);
 }
@@ -736,7 +848,8 @@ function hitEnemy(e, dmg, push){
   e.v.copy(away.multiplyScalar(e.boss ? push*0.25 : push));
   if(e.boss) e.stun = Math.min(e.stun, 1);
   burst(e.p);
-  if(e.hp <= 0){ e.ko = 2.2; e.v.multiplyScalar(2); e.stun = 0; knocked++; }
+  if(e.hp <= 0){ e.ko = 2.2; e.v.multiplyScalar(2); e.stun = 0; knocked++;
+    if(payTo === net.id) earn(BOUNTY); else toPlayer(payTo, {t:'pay'}); }
 }
 const sparks = [];
 const sparkGeo = new THREE.OctahedronGeometry(0.14), sparkMat = new THREE.MeshBasicMaterial({color:0xffd34d});
@@ -797,6 +910,7 @@ function updateEnemies(dt){
     e.p.addScaledVector(e.v, dt); e.v.multiplyScalar(Math.exp(-5*dt));
     pushOut(e.p);
     if(overLair(e.p)) e.p.z = LZ + 15.6;      // the lair is off limits to them
+    { const it = shopAt(e.p); if(it) e.p.z = it.cell[1]*SPACING + 14.6; }   // shops are safe
     if(e.raid){ e.p.x = clamp(e.p.x, BX-13.4, BX+13.4); e.p.z = clamp(e.p.z, BZ-13.4, BZ+13.4); }
     else if(overBase(e.p)) e.p.z = BZ + 15.6;
     e.p.x = clamp(e.p.x,-LIMIT,LIMIT); e.p.z = clamp(e.p.z,-LIMIT,LIMIT);
@@ -955,7 +1069,7 @@ function nearestSeen(range){
 }
 function jump(){
   if(wall) return;                      // on a wall, Space is the web climb
-  else if(grounded){ V.y = 16; grounded = false; }
+  else if(grounded){ V.y = owned.jump ? 24 : 16; grounded = false; }
   else if(tether){ stopSwing(); V.y += 7; }
 }
 
@@ -971,6 +1085,7 @@ function press(code){
   if(code==='KeyX'){ if(wall) leap(); else dodge(); }
   if(code==='KeyV') webShot();
   if(code==='KeyG') stunPods();
+  if(code==='KeyB') buy();
   if(code==='KeyR'){ if(net.on) respawn(); else reset(); }
   if(code==='Escape') pause();
   if(code==='Space'){ spaceHeld = 0; spaceUsed = false; jump(); }
@@ -1071,8 +1186,8 @@ function step(dt){
   foe = nearestFoe(14);
   spaceHeld = keys.Space ? spaceHeld + dt : 0;
   if(spaceHeld > 0.15 && !spaceUsed && !wall && !zip) webToWall();
-  if(sinceHit > 4) hp = Math.min(100, hp + 12*dt);
-  if(inLair()){ hp = Math.min(100, hp + 45*dt); if(!wasInLair && grounded){ say(indoors() ? "Welcome home — walk up to the gear" : "WEB MASTER'S LAIR — health restoring", 2.5); wasInLair = true; } }
+  if(sinceHit > (owned.charm ? 2 : 4)) hp = Math.min(maxHp(), hp + (owned.charm ? 30 : 12)*dt);
+  if(inLair()){ hp = Math.min(maxHp(), hp + 45*dt); if(!wasInLair && grounded){ say(indoors() ? "Welcome home — walk up to the gear" : "WEB MASTER'S LAIR — health restoring", 2.5); wasInLair = true; } }
   else wasInLair = false;
   if(keys.KeyE && !tether && !zip && !wall && !grounded && retry <= 0){ retry = 0.12; startSwing(); }
 
@@ -1111,7 +1226,7 @@ function step(dt){
     const d = attack.e.p.clone().sub(P);
     if(d.length() > 2) V.copy(d.normalize().multiplyScalar(26)); else V.multiplyScalar(0.5);
   } else if(grounded && !tether){
-    const sp = sprint ? SPRINT : foe ? 11 : WALK;
+    const sp = (sprint ? SPRINT : foe ? 11 : WALK) * (owned.speed ? 1.35 : 1);
     const k = damp(foe ? 24 : wish.lengthSq()?11:16, dt);
     V.x += (wish.x*sp - V.x)*k; V.z += (wish.z*sp - V.z)*k;
     V.y -= GRAV*dt;
@@ -1167,7 +1282,10 @@ function step(dt){
     if(!attack.done && e && e.p.distanceTo(P) < reach){
       attack.done = true;
       const dmg = attack.kick || attack.n===3 ? 2 : 1, push = attack.kick ? 30 : attack.n===3 ? 40 : 10;
-      hitEnemy(e, dmg * (gear.gloves && !attack.kick ? 2 : 1), push * (gear.staff ? 1.6 : 1));
+      const extra = (!attack.kick && owned.sword ? 1 : 0) + (attack.kick && owned.hammer ? 2 : 0) + (owned.gold ? 2 : 0);
+      hitEnemy(e, dmg * (gear.gloves && !attack.kick ? 2 : 1) + extra, push * (gear.staff ? 1.6 : 1) * (attack.kick && owned.hammer ? 1.6 : 1));
+      if(owned.thunder && !attack.kick && attack.n===3)
+        for(const o of enemies) if(o !== e && !o.ko && o.p.distanceTo(P) < 7){ burst(o.p); hitEnemy(o, 1, 12); }
     }
     if(attack.t > (attack.kick ? 0.38 : 0.3)) attack = null;
   }
@@ -1175,7 +1293,7 @@ function step(dt){
     flip.t += dt;
     if(!flip.done && flip.t > 0.34){
       for(const e of enemies)
-        if(!e.ko && e.p.distanceTo(P) < 3.8){ hitEnemy(e, 4, 45); flip.done = true; }
+        if(!e.ko && e.p.distanceTo(P) < 3.8){ hitEnemy(e, 4 + (owned.hammer?2:0) + (owned.gold?2:0), 45); flip.done = true; }
       if(flip.done) say('FLIP KICK!', 0.8);
     }
     if(flip.t > 0.66){ flip = null; V.x *= 0.3; V.z *= 0.3; }
@@ -1264,6 +1382,7 @@ function radar(){
   };
   for(const b of beacons) if(b.visible) dot(b.position.x, b.position.z, '#5fffe0', 5);
   for(const e of enemies) if(!e.ko) dot(e.p.x, e.p.z, '#ff4a4a', 8);
+  for(const it of SHOP) if(!owned[it.id]) dot(it.cell[0]*SPACING, it.cell[1]*SPACING, '#ffd23f', 7);
   dot(LX, LZ, '#2f7bff', 12);
   dot(BX, BZ, '#ff00aa', 12);
   if(net.mode==='coop') for(const q of net.peers.values()) dot(q.p.x, q.p.z, '#c08cff', 8);
@@ -1278,11 +1397,12 @@ function hud(dt){
   if(playing && got < beacons.length) time += dt;
   msgTimer -= dt; if(msgTimer <= 0) $('msg').style.opacity = 0;
   hurt = Math.max(0, hurt - dt); $('flash').style.opacity = hurt*1.6;
-  $('hpfill').style.width = Math.max(0,hp) + '%';
+  $('hpfill').style.width = Math.max(0, hp/maxHp()*100) + '%';
+  $('cash').textContent = `$${money}`;
   $('info').innerHTML = `Wave <b>${wave}</b> · Bad guys left <b>${enemies.filter(e=>!e.ko).length}</b> · KOs ${knocked}<br>` +
     `Beacons ${got}/${beacons.length} · Time ${time.toFixed(0)}s<br>Height ${Math.max(0,P.y-H).toFixed(0)} m · Speed ${V.length().toFixed(0)}` +
     (wall ? ' · Climbing' : '') +
-    `<br>Lair ${Math.hypot(LX-P.x, LZ-P.z).toFixed(0)} m away (blue dot, light beam)<br>Villain base: ${raid.cleared}/${RAIDS} raids beaten (pink dot, red beam)<br>Gear ${Object.values(gear).filter(Boolean).length}/4` + netLine();
+    `<br>Lair ${Math.hypot(LX-P.x, LZ-P.z).toFixed(0)} m away (blue dot, light beam)<br>Villain base: ${raid.cleared}/${RAIDS} raids beaten (pink dot, red beam)<br>Gear ${Object.values(gear).filter(Boolean).length}/4<br>Shop items ${SHOP.filter(it=>owned[it.id]).length}/10 (gold dots)` + netLine();
   const cross = $('cross'), foe = !!aimedEnemy();
   cross.classList.toggle('foe', foe);
   cross.classList.toggle('ok', !foe && !!findAnchor(true));
@@ -1307,6 +1427,7 @@ function frame(dt, draw=true){
   viewP.lerpVectors(prevP, P, acc/STEP);
   animate(dt);
   if(playing) updateGear(dt);
+  updateShop(dt);
   hud(dt);
   if(draw) composer.render();
 }
@@ -1329,12 +1450,12 @@ const status = text => { $('status').textContent = text; };
 function respawn(){
   const spot = [[23,23],[23,-23],[-23,23],[-23,-23]][net.id] ;
   P.set(spot[0], H, spot[1]); prevP.copy(P); viewP.copy(P); V.set(0,0,0);
-  wall = tether = zip = attack = flip = null; grounded = true; hp = 100; stunT = 0;
+  wall = tether = zip = attack = flip = null; grounded = true; hp = maxHp(); stunT = 0;
 }
 // returns true if it knocked you out
 function takeHit(dmg, kx, kz){
   if(zip || flip || dodgeT > 0) return false;
-  hp -= dmg; sinceHit = 0; hurt = 0.5; wall = null; V.x += kx; V.z += kz;
+  hp -= dmg * (owned.shield ? 0.7 : 1) * (owned.gold ? 0.5 : 1); sinceHit = 0; hurt = 0.5; wall = null; V.x += kx; V.z += kz;
   return hp <= 0;
 }
 function sendHit(to, dmg, push, sec){
@@ -1351,7 +1472,11 @@ function gotPvp(m){
     if(net.guest) toHost({t:'ko', by:m.by}); else score(m.by);
   }
 }
-function score(id){ if(Number.isInteger(id) && id >= 0 && id < 4) net.scores[id]++; }
+function score(id){
+  if(!Number.isInteger(id) || id < 0 || id > 3) return;
+  net.scores[id]++;
+  if(id === net.id) earn(BOUNTY); else toPlayer(id, {t:'pay'});
+}
 
 function addPeer(id){
   const look = LOOKS[id], f = figure({suit:look[0], trim:look[1], legs:0x1c2140, eye:look[2]});
@@ -1433,7 +1558,7 @@ function applyWorld(m){
   }
   const newWave = num(m.wave), beaten = num(m.cleared);
   if(newWave > wave) say(`WAVE ${newWave} — the Rust Crew is here`);
-  if(beaten > raid.cleared){ hp = Math.min(100, hp+35); say(`Raid ${beaten} cleared!`, 1.8); }
+  if(beaten > raid.cleared){ hp = Math.min(maxHp(), hp+35); say(`Raid ${beaten} cleared!`, 1.8); }
   wave = newWave; raid.cleared = beaten;
 }
 function updateNet(dt){
@@ -1453,8 +1578,8 @@ function fromGuest(id, m){
   else if(m.t === 'ehit'){
     const e = enemies.find(e => e.player === undefined && e.id === m.id); if(!e) return;
     if(m.sec){ e.stun = clamp(num(m.sec), 0, 5); e.windup = 0; return; }
-    const mine = P.clone(); P.copy(q.p);            // knock them away from the friend who hit
-    hitEnemy(e, clamp(num(m.dmg), 0, 8), clamp(num(m.push), 0, 80)); P.copy(mine);
+    const mine = P.clone(); P.copy(q.p); payTo = id;            // knock them away from the friend who hit
+    hitEnemy(e, clamp(num(m.dmg), 0, 12), clamp(num(m.push), 0, 80)); P.copy(mine); payTo = 0;
   } else if(m.t === 'pvp'){
     const msg = {...m, by:id};
     if(m.to === 0) gotPvp(msg); else toPlayer(m.to, msg);
@@ -1517,6 +1642,7 @@ async function join(code){
       else if(m.t === 'world') applyWorld(m);
       else if(m.t === 'hurt'){ if(takeHit(clamp(num(m.dmg),0,40), num(m.dx,1)*6, num(m.dz,1)*6)) knockedOut(); }
       else if(m.t === 'pvp') gotPvp(m);
+      else if(m.t === 'pay') earn(BOUNTY);
     });
     c.on('close', () => {
       for(const id of [...net.peers.keys()]) dropPeer(id);
@@ -1534,8 +1660,11 @@ $('copy').addEventListener('click', () => {
 const room = new URLSearchParams(location.search).get('room');
 if(room && /^webmaster-[a-z0-9]{9}$/.test(room)) join(room);
 
+$('buy').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); buy(); });
+$('buy').addEventListener('mousedown', e => e.stopPropagation());
+
 // for testing from the console
-window.game = {net, P, V, kick, flipKick, flipping:() => !!flip, raid, raidStats, gear, stunPods, keys, enemies, buildings, frame, startSwing, stopSwing, webShot, punch, jump, reset, startWave,
+window.game = {SHOP, owned, buy, money:() => money, setMoney:v => { money = v; },net, P, V, kick, flipKick, flipping:() => !!flip, raid, raidStats, gear, stunPods, keys, enemies, buildings, frame, startSwing, stopSwing, webShot, punch, jump, reset, startWave,
   state:() => ({grounded, wall:!!wall, tether:!!tether, zip:!!zip, hp, knocked, wave, playing}),
   look:(y,p) => { yaw = y; pitch = p; }};
 </script>
