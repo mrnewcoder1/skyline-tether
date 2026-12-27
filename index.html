@@ -76,12 +76,13 @@
   <button data-key="KeyV" style="right:20px;bottom:214px"><b>V</b>WEB</button>
   <button data-key="KeyX" style="right:168px;bottom:40px"><b>X</b>DODGE</button>
   <button data-key="KeyG" style="right:168px;bottom:112px"><b>G</b>STUN</button>
+  <button data-key="KeyT" style="right:168px;bottom:184px"><b>T</b>SWAP</button>
   <button id="pausebtn" data-key="Escape" style="right:112px;top:8px;width:44px;height:44px">II</button>
 </div>
 <button id="buy" data-buy></button>
 <div id="menu"><div id="card">
   <h1>WEB MASTER WITH FRIENDS</h1>
-  <div>Earn $10 for every bad guy and spend it at 10 shop bases.</div>
+  <div>Earn $10 for every bad guy and spend it at 12 shop bases.</div>
   <table>
     <tr><td>Mouse / arrows</td><td>Look</td></tr>
     <tr><td>W A S D</td><td>Walk and run (Shift sprints)</td></tr>
@@ -95,6 +96,7 @@
     <tr><td>V or right click</td><td>Web a bad guy, or zip to a wall</td></tr>
     <tr><td>Swing into them</td><td>Flying kick</td></tr>
     <tr><td>B</td><td>Buy the item in a shop (gold dots on the map)</td></tr>
+    <tr><td>T</td><td>Switch weapon</td></tr>
     <tr><td>G</td><td>Stun pods (get them in the lair)</td></tr>
     <tr><td>R / Esc</td><td>Restart / pause</td></tr>
   </table>
@@ -187,11 +189,17 @@ const SHOP = [   // each price is double the one before; cell = which city block
   {id:'robot',  name:'ROBOT BUDDY',   cell:[-5,4],  color:0x27d3ff, info:'A drone that zaps bad guys for you'},
   {id:'gold',   name:'GOLDEN ARMOR',  cell:[6,6],   color:0xffd23f, info:'Half damage, double strength'},
 ].map((it,i) => ({...it, price:100 * 2**i}));
+SHOP.push(
+  {id:'scythe', name:'SCYTHE', cell:[-2,0], color:0x9b5cff, info:'Each punch sweeps everyone close', price:200},
+  {id:'axe',    name:'AXE',    cell:[2,-1], color:0xff4d4d, info:'Huge punch damage', price:400});
+const WEAPONS = ['sword','scythe','axe','hammer'];   // you hold one of these at a time
+let weapon = null;
 let money = 0; const owned = {};
 try { const d = JSON.parse(localStorage.getItem(SAVE));
-  money = Math.max(0, Math.floor(d.money) || 0); for(const it of SHOP) owned[it.id] = !!d.owned?.[it.id];
+  money = Math.max(0, Math.floor(d.money) || 0); for(const it of SHOP) owned[it.id] = !!d.owned?.[it.id]; weapon = d.weapon;
 } catch {}
-function save(){ try { localStorage.setItem(SAVE, JSON.stringify({money, owned})); } catch {} }
+if(!owned[weapon]) weapon = WEAPONS.find(w => owned[w]) || null;
+function save(){ try { localStorage.setItem(SAVE, JSON.stringify({money, owned, weapon})); } catch {} }
 const maxHp = () => owned.heart ? 150 : 100;
 let payTimer = 0, payTo = 0;
 function earn(n){
@@ -692,6 +700,8 @@ function shopModel(it){
   else if(it.id==='speed' || it.id==='jump') for(const x of [-0.4,0.4]){ add(new THREE.BoxGeometry(0.4,0.7,0.4), glow, x,0.1); add(new THREE.BoxGeometry(0.4,0.28,0.8), metalMat, x,-0.35,0.2); }
   else if(it.id==='heart'){ for(const x of [-0.28,0.28]) add(new THREE.SphereGeometry(0.42,14,10), glow, x,0.25); add(new THREE.ConeGeometry(0.66,0.9,16), glow, 0,-0.28).rotation.x = Math.PI; }
   else if(it.id==='hammer'){ add(new THREE.BoxGeometry(1.2,0.6,0.6), glow, 0,0.6); add(new THREE.CylinderGeometry(0.09,0.09,1.5,8), woodMat, 0,-0.35); }
+  else if(it.id==='scythe'){ add(new THREE.CylinderGeometry(0.07,0.07,2,8), woodMat); add(new THREE.TorusGeometry(0.8,0.07,6,20,Math.PI*0.6), glow, -0.75,0.25).rotation.z = 0.25; }
+  else if(it.id==='axe'){ add(new THREE.CylinderGeometry(0.09,0.09,1.9,8), woodMat); add(new THREE.CylinderGeometry(0.6,0.6,0.14,16,1,false,0,Math.PI), glow, 0.05,0.65).rotation.x = Math.PI/2; }
   else if(it.id==='charm'){ add(new THREE.TorusGeometry(0.6,0.12,10,24), glow); add(new THREE.OctahedronGeometry(0.3), glow); }
   else if(it.id==='thunder'){ add(new THREE.BoxGeometry(0.8,0.8,0.8), glow); for(const x of [-0.7,0.7]) add(new THREE.OctahedronGeometry(0.22), glow, x,0.4); }
   else if(it.id==='robot'){ add(new THREE.SphereGeometry(0.5,16,12), metalMat); add(new THREE.SphereGeometry(0.18,10,8), glow, 0,0,0.42); add(new THREE.TorusGeometry(0.75,0.07,8,24), glow).rotation.x = Math.PI/2; }
@@ -710,13 +720,18 @@ for(const it of SHOP){
 const wear = {};
 const gearMesh = (id, parent, geo, m, x,y,z) => { const o = mesh(geo, m, x,y,z, parent, false); o.visible = false; (wear[id] ||= []).push(o); return o; };
 gearMesh('sword', hero.aR[1], new THREE.BoxGeometry(0.08,0.06,1.2), glowMat(0xd0e4ff,0.8), 0,-0.43,-0.6);
+gearMesh('scythe', hero.aR[1], new THREE.CylinderGeometry(0.035,0.035,1.5,8).rotateX(Math.PI/2), woodMat, 0,-0.43,-0.55);
+gearMesh('scythe', hero.aR[1], new THREE.BoxGeometry(0.7,0.04,0.14), glowMat(0x9b5cff,1), 0.32,-0.43,-1.3).rotation.y = 0.35;
+gearMesh('axe', hero.aR[1], new THREE.CylinderGeometry(0.04,0.04,1.1,8).rotateX(Math.PI/2), woodMat, 0,-0.43,-0.4);
+gearMesh('axe', hero.aR[1], new THREE.BoxGeometry(0.4,0.06,0.34), glowMat(0xff4d4d,0.9), 0.18,-0.43,-0.88);
 gearMesh('shield', hero.aL[1], new THREE.CylinderGeometry(0.36,0.36,0.07,6), glowMat(0x4db8ff,0.6), -0.14,-0.2,0).rotation.z = Math.PI/2;
 for(const leg of [hero.lL, hero.lR]){
   gearMesh('speed', leg[1], new THREE.TorusGeometry(0.11,0.025,8,16), glowMat(0x9dff57), 0,-0.34,0).rotation.x = Math.PI/2;
   gearMesh('jump', leg[1], new THREE.TorusGeometry(0.11,0.025,8,16), glowMat(0xffe14a), 0,-0.22,0).rotation.x = Math.PI/2;
 }
 gearMesh('heart', hero.body, new THREE.OctahedronGeometry(0.09), glowMat(0xff5a7a), 0,0.3,-0.25);
-gearMesh('hammer', hero.body, new THREE.BoxGeometry(0.46,0.24,0.22), glowMat(0xff8a1f,0.7), -0.2,0.55,0.34);
+gearMesh('hammer', hero.aR[1], new THREE.BoxGeometry(0.5,0.28,0.26), glowMat(0xff8a1f,0.7), 0,-0.43,-0.75);
+gearMesh('hammer', hero.aR[1], new THREE.CylinderGeometry(0.04,0.04,0.8,8).rotateX(Math.PI/2), woodMat, 0,-0.43,-0.35);
 gearMesh('charm', hero.body, new THREE.TorusGeometry(0.11,0.025,8,16), glowMat(0x5fffc0), 0,0.68,-0.1);
 for(const arm of [hero.aL, hero.aR]) gearMesh('thunder', arm[1], new THREE.OctahedronGeometry(0.13), glowMat(0xb48cff), 0,-0.45,0);
 const drone = new THREE.Group(); scene.add(drone); drone.visible = false;
@@ -733,15 +748,22 @@ function buy(){
   const it = nearShop(); if(!playing || !it) return;
   if(owned[it.id]) return say(`You already own the ${it.name}`, 1.5);
   if(money < it.price) return say(`You need $${it.price - money} more`, 2);
-  money -= it.price; owned[it.id] = true; if(it.id==='heart') hp = maxHp(); save();
+  money -= it.price; owned[it.id] = true; if(it.id==='heart') hp = maxHp(); if(WEAPONS.includes(it.id)) weapon = it.id; save();
   burst(it.item.position); say(`${it.name}! ${it.info}`, 3);
+}
+function swapWeapon(){
+  const mine = WEAPONS.filter(w => owned[w]);
+  if(!playing) return;
+  if(!mine.length) return say('Buy a weapon first', 1.5);
+  weapon = mine[(mine.indexOf(weapon)+1) % mine.length]; save();
+  say(`Holding the ${weapon.toUpperCase()}`, 1.2);
 }
 function updateShop(dt){
   const here = shopAt(P);
   shopLight.intensity = here && P.y < ROOM ? 260 : 0;
   if(here) shopLight.position.set(here.cell[0]*SPACING, ROOM-2, here.cell[1]*SPACING);
   for(const it of SHOP){ it.item.rotation.y += dt*1.1; it.item.visible = !owned[it.id]; }
-  for(const [id, list] of Object.entries(wear)) list.forEach(o => o.visible = !!owned[id]);
+  for(const [id, list] of Object.entries(wear)) list.forEach(o => o.visible = WEAPONS.includes(id) ? weapon===id : !!owned[id]);
   for(const [m, c] of suitMats) m.color.setHex(owned.gold ? 0xffc933 : c);
   const it = nearShop(), btn = $('buy');
   btn.style.display = it && !owned[it.id] ? 'block' : 'none';
@@ -1086,6 +1108,7 @@ function press(code){
   if(code==='KeyV') webShot();
   if(code==='KeyG') stunPods();
   if(code==='KeyB') buy();
+  if(code==='KeyT') swapWeapon();
   if(code==='KeyR'){ if(net.on) respawn(); else reset(); }
   if(code==='Escape') pause();
   if(code==='Space'){ spaceHeld = 0; spaceUsed = false; jump(); }
@@ -1278,12 +1301,14 @@ function step(dt){
   if(attack){
     attack.t += dt;
     const e = attack.e;
-    const reach = (attack.kick ? 3.8 : 2.8) + (gear.staff ? 1.7 : 0);
+    const reach = (attack.kick ? 3.8 : 2.8) + (gear.staff ? 1.7 : 0) + (!attack.kick && WEAPONS.includes(weapon) && weapon!=='hammer' ? 1 : 0);
     if(!attack.done && e && e.p.distanceTo(P) < reach){
       attack.done = true;
       const dmg = attack.kick || attack.n===3 ? 2 : 1, push = attack.kick ? 30 : attack.n===3 ? 40 : 10;
-      const extra = (!attack.kick && owned.sword ? 1 : 0) + (attack.kick && owned.hammer ? 2 : 0) + (owned.gold ? 2 : 0);
-      hitEnemy(e, dmg * (gear.gloves && !attack.kick ? 2 : 1) + extra, push * (gear.staff ? 1.6 : 1) * (attack.kick && owned.hammer ? 1.6 : 1));
+      const extra = (!attack.kick ? (weapon==='axe' ? 3 : weapon==='sword' ? 1 : 0) : 0) + (attack.kick && weapon==='hammer' ? 2 : 0) + (owned.gold ? 2 : 0);
+      hitEnemy(e, dmg * (gear.gloves && !attack.kick ? 2 : 1) + extra, push * (gear.staff ? 1.6 : 1) * (attack.kick && weapon==='hammer' ? 1.6 : 1) * (!attack.kick && weapon==='axe' ? 1.5 : 1));
+      if(weapon==='scythe' && !attack.kick)
+        for(const o of enemies) if(o !== e && !o.ko && o.p.distanceTo(P) < 5){ burst(o.p); hitEnemy(o, 1 + (owned.gold?2:0), 14); }
       if(owned.thunder && !attack.kick && attack.n===3)
         for(const o of enemies) if(o !== e && !o.ko && o.p.distanceTo(P) < 7){ burst(o.p); hitEnemy(o, 1, 12); }
     }
@@ -1293,7 +1318,7 @@ function step(dt){
     flip.t += dt;
     if(!flip.done && flip.t > 0.34){
       for(const e of enemies)
-        if(!e.ko && e.p.distanceTo(P) < 3.8){ hitEnemy(e, 4 + (owned.hammer?2:0) + (owned.gold?2:0), 45); flip.done = true; }
+        if(!e.ko && e.p.distanceTo(P) < 3.8){ hitEnemy(e, 4 + (weapon==='hammer'?2:0) + (owned.gold?2:0), 45); flip.done = true; }
       if(flip.done) say('FLIP KICK!', 0.8);
     }
     if(flip.t > 0.66){ flip = null; V.x *= 0.3; V.z *= 0.3; }
@@ -1402,7 +1427,7 @@ function hud(dt){
   $('info').innerHTML = `Wave <b>${wave}</b> · Bad guys left <b>${enemies.filter(e=>!e.ko).length}</b> · KOs ${knocked}<br>` +
     `Beacons ${got}/${beacons.length} · Time ${time.toFixed(0)}s<br>Height ${Math.max(0,P.y-H).toFixed(0)} m · Speed ${V.length().toFixed(0)}` +
     (wall ? ' · Climbing' : '') +
-    `<br>Lair ${Math.hypot(LX-P.x, LZ-P.z).toFixed(0)} m away (blue dot, light beam)<br>Villain base: ${raid.cleared}/${RAIDS} raids beaten (pink dot, red beam)<br>Gear ${Object.values(gear).filter(Boolean).length}/4<br>Shop items ${SHOP.filter(it=>owned[it.id]).length}/10 (gold dots)` + netLine();
+    `<br>Lair ${Math.hypot(LX-P.x, LZ-P.z).toFixed(0)} m away (blue dot, light beam)<br>Villain base: ${raid.cleared}/${RAIDS} raids beaten (pink dot, red beam)<br>Gear ${Object.values(gear).filter(Boolean).length}/4<br>Shop items ${SHOP.filter(it=>owned[it.id]).length}/${SHOP.length} (gold dots)<br>Weapon: ${weapon ? weapon.toUpperCase() : 'fists'} · $${BOUNTY} per knockout` + netLine();
   const cross = $('cross'), foe = !!aimedEnemy();
   cross.classList.toggle('foe', foe);
   cross.classList.toggle('ok', !foe && !!findAnchor(true));
@@ -1664,7 +1689,7 @@ $('buy').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropag
 $('buy').addEventListener('mousedown', e => e.stopPropagation());
 
 // for testing from the console
-window.game = {SHOP, owned, buy, money:() => money, setMoney:v => { money = v; },net, P, V, kick, flipKick, flipping:() => !!flip, raid, raidStats, gear, stunPods, keys, enemies, buildings, frame, startSwing, stopSwing, webShot, punch, jump, reset, startWave,
+window.game = {weapon:() => weapon, swapWeapon, SHOP, owned, buy, money:() => money, setMoney:v => { money = v; },net, P, V, kick, flipKick, flipping:() => !!flip, raid, raidStats, gear, stunPods, keys, enemies, buildings, frame, startSwing, stopSwing, webShot, punch, jump, reset, startWave,
   state:() => ({grounded, wall:!!wall, tether:!!tether, zip:!!zip, hp, knocked, wave, playing}),
   look:(y,p) => { yaw = y; pitch = p; }};
 </script>
