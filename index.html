@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Skyline Tether</title>
+<title>Web Master with Friends</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#1a1530;font-family:system-ui,sans-serif;color:#fff;user-select:none}
   canvas{display:block}
@@ -44,6 +44,12 @@
   body.touch #msg{font-size:18px;top:30%}
   #tips{display:none;margin:12px 0;line-height:1.5}
   body.touch #tips{display:block}
+  #modes{margin-top:12px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  #modes button,#invite button{font-size:14px;padding:8px 16px;background:#5fe3d0}
+  #invite{display:none;margin-top:12px}
+  #link{width:min(320px,70vw);padding:8px;border-radius:6px;border:0;user-select:text}
+  #status{margin-top:8px;font-size:14px;color:#ffd9a0;min-height:18px}
+  body.touch #tips{margin:6px 0}
 </style>
 <script type="importmap">{"imports":{
   "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -68,7 +74,7 @@
   <button id="pausebtn" data-key="Escape" style="right:112px;top:8px;width:44px;height:44px">II</button>
 </div>
 <div id="menu"><div id="card">
-  <h1>SKYLINE TETHER</h1>
+  <h1>WEB MASTER WITH FRIENDS</h1>
   <div>Swing the city, beat the Rust Crew, grab the beacons.</div>
   <table>
     <tr><td>Mouse / arrows</td><td>Look</td></tr>
@@ -87,6 +93,9 @@
   </table>
   <div id="tips">Left stick: walk and climb (push far to sprint)<br>Drag the screen: look around<br>Hold SWING to swing, hold JUMP to web up a wall<br>Turn your phone sideways for more room</div>
   <button id="play">PLAY</button>
+  <div id="modes"><button id="coop">TEAM UP WITH FRIENDS</button><button id="versus">FIGHT YOUR FRIENDS</button></div>
+  <div id="invite"><input id="link" readonly> <button id="copy">COPY LINK</button></div>
+  <div id="status"></div>
 </div></div>
 
 <script type="module">
@@ -162,7 +171,7 @@ let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const buildings = [], cells = [];     // building outlines, and the solid boxes in each block
 const ROOM = 10;                        // ceiling height inside the lair
-const SPACING = 46, N = 5, LIMIT = SPACING*(N+0.5);
+const SPACING = 46, N = 10, LIMIT = SPACING*(N+0.5);
 
 function canvasTex(size, draw){
   const c = document.createElement('canvas'); c.width = c.height = size;
@@ -276,12 +285,25 @@ function addBuilding(cx, cz, w, d, h){
   const solid = {min:[cx-w/2, 0, cz-d/2], max:[cx+w/2, h, cz+d/2]};
   buildings.push(solid); cells.push([solid]);
 }
+const firstPiece = scene.children.length;
 for(let i=-N;i<=N;i++) for(let j=-N;j<=N;j++){
   const w = 18 + rnd()*9, d = 18 + rnd()*9;
   const h = 20 + Math.pow(rnd(),1.6)*85;
   if(i===1 && j===-2) addLairTower(i*SPACING, j*SPACING, 30, 30, 160);
   else if(i===-2 && j===1) addLairTower(i*SPACING, j*SPACING, 30, 30, 150, true);
   else addBuilding(i*SPACING, j*SPACING, w, d, h);
+}
+{ const groups = new Map();
+  for(const o of scene.children.slice(firstPiece).filter(o => o.isMesh && !o.material.transparent)){
+    const key = [o.material.uuid, o.castShadow, Math.round(o.position.x/(SPACING*4)), Math.round(o.position.z/(SPACING*4))].join();
+    if(!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(o);
+  }
+  for(const list of groups.values()){
+    const geos = list.map(o => { o.updateMatrix(); scene.remove(o); return o.geometry.applyMatrix4(o.matrix); });
+    mesh(mergeGeometries(geos), list[0].material, 0,0,0, scene, list[0].castShadow);
+    geos.forEach(g => g.dispose());
+  }
 }
 const lair = buildings[(1+N)*(2*N+1) + (-2+N)];
 const LX = SPACING, LZ = -2*SPACING, LH = lair.max[1];
@@ -315,7 +337,7 @@ const overBase = p => Math.abs(p.x-BX) < 15 && Math.abs(p.z-BZ) < 15;
   for(const x of [-12,12]) for(const z of [-12,-6,0,6]){ box(2,2,2, woodMat, BX+x, 1, BZ+z); box(2.1,0.15,2.1, hot, BX+x, 2.05, BZ+z, scene, false); }
 }
 const raid = {cleared:0, active:false, fighting:false, pause:0};
-function clearEnemies(){ for(const e of enemies) removeEnemy(e); enemies.length = 0; }
+function clearEnemies(){ for(let i=enemies.length-1;i>=0;i--) if(enemies[i].player === undefined){ removeEnemy(enemies[i]); enemies.splice(i,1); } }
 function startRaid(){
   const n = raid.cleared + 1, boss = n%5 === 0;
   const st = raidStats(n), count = st.count;
@@ -331,14 +353,14 @@ function startRaid(){
 }
 function updateRaid(dt){
   if(!raid.active){
-    if(raid.cleared < RAIDS && overBase(P) && P.y < ROOM && P.z < BZ+12){
+    if(raid.cleared < RAIDS && heroes().some(p => overBase(p) && p.y < ROOM && p.z < BZ+12)){
       clearEnemies(); raid.active = true; raid.fighting = false; raid.pause = 2;
       wall = tether = zip = null;
       say(`Rust Crew HQ — raid ${raid.cleared+1} is coming (walk out any time)`, 2);
     }
     return;
   }
-  if(!(overBase(P) && P.y < ROOM)){             // walked out: keep the raids already beaten
+  if(!heroes().some(p => overBase(p) && p.y < ROOM)){             // walked out: keep the raids already beaten
     clearEnemies(); raid.active = raid.fighting = false; waveT = 12;
     say(`You left the base. Raid ${raid.cleared+1} will be waiting`, 2.5);
     return;
@@ -364,6 +386,7 @@ const raidStats = n => ({
 });
 // knocked out in a raid: back to the door, keep the raids already beaten
 function knockedOut(){
+  if(net.on){ say('Knocked out! Back you come', 2); respawn(); return; }
   if(!raid.active){ const beaten = raid.cleared; say('You got knocked out — try again', 3); reset(); raid.cleared = beaten; return; }
   clearEnemies(); raid.active = raid.fighting = false; waveT = 12;
   P.set(BX, H, BZ+21); prevP.copy(P); viewP.copy(P); V.set(0,0,0); yaw = 0; attack = flip = null; hp = 100;
@@ -417,7 +440,7 @@ instances(new THREE.CylinderGeometry(0.2,0.3,2,6).translate(0,1,0), woodMat, tre
 instances(new THREE.IcosahedronGeometry(1.5,1).translate(0,2.9,0), std(0x3f8f5a,{flatShading:true}), trees);
 
 const cars = [];
-for(let k=0;k<70;k++){
+for(let k=0;k<200;k++){
   const line = ((rnd()*(2*N))|0) - N + 0.5, alongX = k%2===0, dir = rnd()<0.5?1:-1;
   cars.push({line:line*SPACING + dir*2.8, alongX, dir, s:(rnd()*2-1)*LIMIT, v:9+rnd()*9});
 }
@@ -568,7 +591,7 @@ const beacons = [];
 const beaconGeo = new THREE.TorusGeometry(2.2, 0.25, 10, 32);
 const beaconMat = new THREE.MeshBasicMaterial({color:0x5fffe0});
 for(let k=0;k<20;k++){
-  const i = ((rnd()*7)|0) - 3, j = ((rnd()*7)|0) - 3;
+  const i = ((rnd()*13)|0) - 6, j = ((rnd()*13)|0) - 6;
   const b = buildings[(i+N)*(2*N+1) + (j+N)];
   const at = k%2 ? [i*SPACING, b.max[1]+9, j*SPACING] : [(i+0.5)*SPACING, 14+rnd()*30, j*SPACING+(rnd()-0.5)*20];
   beacons.push(mesh(beaconGeo, beaconMat, ...at, scene, false));
@@ -620,7 +643,7 @@ const gadgets = [
   const tag = label(name,'#ffb020'); tag.position.set(LX+x, 4.3, LZ+z); scene.add(tag);
   return {kind, name, info, item, x:LX+x, z:LZ+z};
 });
-{ const sign = label("TETHER'S LAIR", '#5fffe0'); sign.position.set(LX, 9.3, LZ+16); sign.scale.set(11, 2, 1); scene.add(sign); }
+{ const sign = label("WEB MASTER'S LAIR", '#5fffe0'); sign.position.set(LX, 9.3, LZ+16); sign.scale.set(11, 2, 1); scene.add(sign); }
 // what the hero wears once picked up
 const worn = [];
 for(const arm of [hero.aL, hero.aR]){
@@ -636,7 +659,7 @@ let podCd = 0, ringT = 0;
 function stunPods(){
   if(!playing || !gear.pods || podCd > 0) return;
   podCd = 6; ringT = 0.4; ring.position.copy(P);
-  for(const e of enemies) if(!e.ko && e.p.distanceTo(P) < 14){ e.stun = 4; e.windup = 0; burst(e.p); }
+  for(const e of enemies) if(!e.ko && e.p.distanceTo(P) < 14){ stunEnemy(e, 4); burst(e.p); }
   say('STUN BLAST!', 0.8);
 }
 function updateGear(dt){
@@ -683,6 +706,7 @@ function spawnEnemy(x, z){
   alert.visible = wrap.visible = false;
   const e = {f, alert, wrap, p:new V3(x,H,z), v:new V3(), hp:3, stun:0, flinch:0, windup:0, rest:1, ko:0, phase:rnd()*6, home:rnd()*6.28};
   f.root.position.copy(e.p);
+  e.id = nextEnemyId++;
   enemies.push(e); return e;
 }
 function removeEnemy(e){
@@ -704,6 +728,8 @@ function startWave(){
 }
 function hitEnemy(e, dmg, push){
   if(e.ko) return;
+  if(e.player !== undefined){ sendHit(e.player, dmg, push, 0); burst(e.p); return; }
+  if(net.guest){ toHost({t:'ehit', id:e.id, dmg, push, sec:0}); burst(e.p); return; }
   e.hp -= e.stun > 0 ? 3 : dmg;
   e.flinch = 0.3; e.windup = 0;
   const away = new V3(e.p.x-P.x, 0, e.p.z-P.z).normalize();
@@ -731,7 +757,10 @@ function pushOut(p){
 function updateEnemies(dt){
   for(let i=enemies.length-1;i>=0;i--){
     const e = enemies[i], f = e.f;
-    const dx = P.x-e.p.x, dz = P.z-e.p.z, dist = Math.hypot(dx,dz), level = Math.abs(P.y-e.p.y) < 2.2;
+    if(e.player !== undefined) continue;          // friends move themselves
+    let T = P, who = net.id;
+    for(const q of net.peers.values()) if(q.p.distanceToSquared(e.p) < T.distanceToSquared(e.p)){ T = q.p; who = q.player; }
+    const dx = T.x-e.p.x, dz = T.z-e.p.z, dist = Math.hypot(dx,dz), level = Math.abs(T.y-e.p.y) < 2.2;
     let speed = 0;
     e.flinch -= dt; e.rest -= dt;
     if(e.ko){
@@ -743,10 +772,10 @@ function updateEnemies(dt){
         e.windup -= dt;
         if(e.windup <= 0){
           e.rest = e.cool ?? 1.2;
-          if(dist < 2.8 && level && !zip && !flip && dodgeT <= 0){
-            hp -= e.dmg ?? 9; sinceHit = 0; hurt = 0.5; wall = null;
-            V.x += dx/(dist||1)*6; V.z += dz/(dist||1)*6;
-            if(hp <= 0){ knockedOut(); return; }
+          if(dist < 2.8 && level){
+            const msg = {t:'hurt', dmg:e.dmg ?? 9, dx:dx/(dist||1), dz:dz/(dist||1)};
+            if(who !== net.id) toPlayer(who, msg);
+            else if(takeHit(msg.dmg, msg.dx*6, msg.dz*6)){ knockedOut(); return; }
           }
         }
       } else if(dist < 2.3 && level){
@@ -785,11 +814,16 @@ function updateEnemies(dt){
       else pose(f, [0.6,-0.15,1.7,0.15,-0.08,-0.2], [0.8,0.15,1.6,-0.15,0.08,-0.2], 0, k);
     }
   }
-  if(!enemies.length && !raid.active){
+  if(!enemies.length && !raid.active && net.mode !== 'versus'){
     if(waveT <= 0) waveT = 4;
     waveT -= dt;
     if(waveT <= 0) startWave();
   }
+}
+function stunEnemy(e, sec){
+  if(e.player !== undefined) sendHit(e.player, 0, 0, 1.5);
+  else if(net.guest) toHost({t:'ehit', id:e.id, dmg:0, push:0, sec});
+  else { e.stun = sec; e.windup = 0; }
 }
 function updateSparks(dt){
   for(let i=sparks.length-1;i>=0;i--){
@@ -797,6 +831,9 @@ function updateSparks(dt){
     if(s.t <= 0){ scene.remove(s.s); sparks.splice(i,1); }
   }
 }
+// ---------- playing with friends ----------
+const net = {on:false, guest:false, mode:'solo', id:0, peers:new Map(), conns:new Map(), host:null, scores:[0,0,0,0], tick:0};
+let stunT = 0, clock = 0, nextEnemyId = 1;
 reset();
 
 // ---------- actions ----------
@@ -848,14 +885,14 @@ function aimedEnemy(){
 function webShot(){
   if(!playing) return;
   const e = aimedEnemy();
-  if(e){ e.stun = 5; e.windup = 0; shot.userData.e = e; shotT = 0.18; return; }
+  if(e){ stunEnemy(e, 5); shot.userData.e = e; shotT = 0.18; return; }
   const hit = findAnchor(true);
   if(!hit || indoors()) return;
   wall = tether = null; grounded = false;
   zip = {a:hit.point, t:0};
 }
 function punch(){
-  if(!playing || cooldown > 0 || wall) return;
+  if(!playing || cooldown > 0 || wall || stunT > 0) return;
   if(flip) return;
   const target = nearestSeen(6);
   combo = comboT > 0 ? combo%3 + 1 : 1; comboT = 0.9;
@@ -895,13 +932,13 @@ function leap(){
   V.set(wall.nx*18, 17, wall.nz*18); wall = null; spaceUsed = true;
 }
 function kick(){
-  if(!playing || cooldown > 0 || wall || flip) return;
+  if(!playing || cooldown > 0 || wall || flip || stunT > 0) return;
   cooldown = 0.5; combo = 0;
   attack = {e:nearestSeen(7), t:0, done:false, n:1, kick:true};
 }
 // backflip away, then spring forward into a heavy kick
 function flipKick(){
-  if(!playing || flipCd > 0 || wall || zip || tether) return;
+  if(!playing || flipCd > 0 || wall || zip || tether || stunT > 0) return;
   flip = {t:0, e:nearestSeen(14), done:false, dir:new V3()};
   flipCd = 1.3; attack = null; dodgeT = 0;
   if(flip.e) flip.dir.set(flip.e.p.x-P.x, 0, flip.e.p.z-P.z).normalize();
@@ -934,7 +971,7 @@ function press(code){
   if(code==='KeyX'){ if(wall) leap(); else dodge(); }
   if(code==='KeyV') webShot();
   if(code==='KeyG') stunPods();
-  if(code==='KeyR') reset();
+  if(code==='KeyR'){ if(net.on) respawn(); else reset(); }
   if(code==='Escape') pause();
   if(code==='Space'){ spaceHeld = 0; spaceUsed = false; jump(); }
 }
@@ -1023,8 +1060,9 @@ function moveAxis(axis, delta){
 
 function step(dt){
   prevP.copy(P);
-  const ix = (keys.KeyD?1:0)-(keys.KeyA?1:0);
-  const iz = (keys.KeyW?1:0)-(keys.KeyS?1:0);
+  stunT -= dt; clock += dt;
+  const ix = stunT > 0 ? 0 : (keys.KeyD?1:0)-(keys.KeyA?1:0);
+  const iz = stunT > 0 ? 0 : (keys.KeyW?1:0)-(keys.KeyS?1:0);
   const sprint = keys.ShiftLeft||keys.ShiftRight;
   const wish = new V3(-Math.sin(yaw)*iz + Math.cos(yaw)*ix, 0, -Math.cos(yaw)*iz - Math.sin(yaw)*ix);
   if(wish.lengthSq()) wish.normalize();
@@ -1034,7 +1072,7 @@ function step(dt){
   spaceHeld = keys.Space ? spaceHeld + dt : 0;
   if(spaceHeld > 0.15 && !spaceUsed && !wall && !zip) webToWall();
   if(sinceHit > 4) hp = Math.min(100, hp + 12*dt);
-  if(inLair()){ hp = Math.min(100, hp + 45*dt); if(!wasInLair && grounded){ say(indoors() ? "Welcome home — walk up to the gear" : "TETHER'S LAIR — health restoring", 2.5); wasInLair = true; } }
+  if(inLair()){ hp = Math.min(100, hp + 45*dt); if(!wasInLair && grounded){ say(indoors() ? "Welcome home — walk up to the gear" : "WEB MASTER'S LAIR — health restoring", 2.5); wasInLair = true; } }
   else wasInLair = false;
   if(keys.KeyE && !tether && !zip && !wall && !grounded && retry <= 0){ retry = 0.12; startSwing(); }
 
@@ -1144,7 +1182,7 @@ function step(dt){
   }
   if(V.length() > 26 && !wall && !flip && dodgeT <= 0)
     for(const e of enemies)
-      if(!e.ko && e.p.distanceTo(P) < 3){ hitEnemy(e, 3, 45); say('FLYING KICK!', 0.8); }
+      if(!e.ko && e.p.distanceTo(P) < 3 && clock - (e.kickedAt ?? -9) > 0.8){ e.kickedAt = clock; hitEnemy(e, 3, 45); say('FLYING KICK!', 0.8); }
 }
 
 // ---------- drawing ----------
@@ -1228,6 +1266,7 @@ function radar(){
   for(const e of enemies) if(!e.ko) dot(e.p.x, e.p.z, '#ff4a4a', 8);
   dot(LX, LZ, '#2f7bff', 12);
   dot(BX, BZ, '#ff00aa', 12);
+  if(net.mode==='coop') for(const q of net.peers.values()) dot(q.p.x, q.p.z, '#c08cff', 8);
   dot(P.x, P.z, '#ffb020', 9);
 }
 function hud(dt){
@@ -1243,7 +1282,7 @@ function hud(dt){
   $('info').innerHTML = `Wave <b>${wave}</b> · Bad guys left <b>${enemies.filter(e=>!e.ko).length}</b> · KOs ${knocked}<br>` +
     `Beacons ${got}/${beacons.length} · Time ${time.toFixed(0)}s<br>Height ${Math.max(0,P.y-H).toFixed(0)} m · Speed ${V.length().toFixed(0)}` +
     (wall ? ' · Climbing' : '') +
-    `<br>Lair ${Math.hypot(LX-P.x, LZ-P.z).toFixed(0)} m away (blue dot, light beam)<br>Villain base: ${raid.cleared}/${RAIDS} raids beaten (pink dot, red beam)<br>Gear ${Object.values(gear).filter(Boolean).length}/4`;
+    `<br>Lair ${Math.hypot(LX-P.x, LZ-P.z).toFixed(0)} m away (blue dot, light beam)<br>Villain base: ${raid.cleared}/${RAIDS} raids beaten (pink dot, red beam)<br>Gear ${Object.values(gear).filter(Boolean).length}/4` + netLine();
   const cross = $('cross'), foe = !!aimedEnemy();
   cross.classList.toggle('foe', foe);
   cross.classList.toggle('ok', !foe && !!findAnchor(true));
@@ -1252,14 +1291,17 @@ function hud(dt){
 
 let acc = 0;
 function frame(dt, draw=true){
-  if(playing){
+  if(playing || net.on){           // with friends the city keeps running behind the menu
     const turn = (keys.ArrowLeft?1:0)-(keys.ArrowRight?1:0);
     const tilt = (keys.ArrowUp?1:0)-(keys.ArrowDown?1:0);
     yaw += turn*2.6*dt;
     pitch = clamp(pitch + tilt*1.8*dt, -1.2, 1.2);
     acc += dt;
     while(acc >= STEP){ step(STEP); acc -= STEP; }
-    updateRaid(dt); updateEnemies(dt); updateSparks(dt); moveCars(dt);
+    if(net.mode !== 'versus' && !net.guest) updateRaid(dt);
+    if(net.guest) guestEnemies(dt); else updateEnemies(dt);
+    if(net.on) updateNet(dt);
+    updateSparks(dt); moveCars(dt);
   }
   // blend between physics steps so motion stays even on any screen
   viewP.lerpVectors(prevP, P, acc/STEP);
@@ -1275,8 +1317,225 @@ renderer.setAnimationLoop(now => {
   frame(dt);
 });
 
+// ---------- playing with friends: a direct browser-to-browser link ----------
+const LOOKS = [[0x17b3a3,0xff8a1f,0xffb020],[0x7a4fd8,0xffd23f,0x9fe8ff],[0x5fae2e,0xf2f2f2,0xfff16a],[0xd8478f,0x27d3ff,0xffffff]];
+const num = (v, lim=1000) => Number.isFinite(v) ? clamp(v, -lim, lim) : 0;
+const open = c => c && c.open;
+const toHost = m => { if(open(net.host)) net.host.send(m); };
+const toPlayer = (id, m) => { const c = net.conns.get(id); if(open(c)) c.send(m); };
+const heroes = () => [P, ...[...net.peers.values()].map(q => q.p)];
+const status = text => { $('status').textContent = text; };
+
+function respawn(){
+  const spot = [[23,23],[23,-23],[-23,23],[-23,-23]][net.id] ;
+  P.set(spot[0], H, spot[1]); prevP.copy(P); viewP.copy(P); V.set(0,0,0);
+  wall = tether = zip = attack = flip = null; grounded = true; hp = 100; stunT = 0;
+}
+// returns true if it knocked you out
+function takeHit(dmg, kx, kz){
+  if(zip || flip || dodgeT > 0) return false;
+  hp -= dmg; sinceHit = 0; hurt = 0.5; wall = null; V.x += kx; V.z += kz;
+  return hp <= 0;
+}
+function sendHit(to, dmg, push, sec){
+  const q = net.peers.get(to); if(!q) return;
+  const d = new V3(q.p.x-P.x, 0, q.p.z-P.z).normalize();
+  const m = {t:'pvp', to, by:net.id, dmg, kx:d.x*push*0.4, kz:d.z*push*0.4, sec};
+  if(net.guest) toHost(m); else toPlayer(to, m);
+}
+function gotPvp(m){
+  if(net.mode !== 'versus' || dodgeT > 0 || flip) return;
+  if(m.sec){ stunT = Math.min(2, num(m.sec)); say('Webbed!', 1); return; }
+  if(takeHit(clamp(num(m.dmg), 0, 8)*8, num(m.kx, 40), num(m.kz, 40))){
+    say('Knocked out!', 1.5); respawn();
+    if(net.guest) toHost({t:'ko', by:m.by}); else score(m.by);
+  }
+}
+function score(id){ if(Number.isInteger(id) && id >= 0 && id < 4) net.scores[id]++; }
+
+function addPeer(id){
+  const look = LOOKS[id], f = figure({suit:look[0], trim:look[1], legs:0x1c2140, eye:look[2]});
+  const extra = () => { const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.01), ropeMat); m.visible = false; f.root.add(m); return m; };
+  const q = {player:id, f, p:new V3(23,H,23), goal:new V3(23,H,23), v:new V3(), ry:0, anim:0, anchor:null, rope:makeRope(),
+    alert:extra(), wrap:extra(), ko:0, stun:0, windup:0, phase:0};
+  net.peers.set(id, q);
+  if(net.mode === 'versus') enemies.push(q);      // so punches, kicks and webs can target them
+  return q;
+}
+function dropPeer(id){
+  const q = net.peers.get(id); if(!q) return;
+  net.peers.delete(id); scene.remove(q.rope); removeEnemy(q);
+  const i = enemies.indexOf(q); if(i >= 0) enemies.splice(i,1);
+}
+function myState(){
+  const a = tether?.a || zip?.a;
+  const anim = wall ? 1 : flip ? 5 : attack ? (attack.kick ? 4 : 3) : a ? 2 : grounded ? 0 : 6;
+  return [P.x, P.y, P.z, hero.root.rotation.y, anim, a?1:0, a?.x||0, a?.y||0, a?.z||0, hp];
+}
+function applyState(q, s){
+  if(!Array.isArray(s)) return;
+  q.goal.set(num(s[0]), num(s[1]), num(s[2])); q.ry = num(s[3], 100); q.anim = num(s[4]);
+  q.anchor = s[5] ? new V3(num(s[6]), num(s[7]), num(s[8])) : null;
+}
+function drawPeer(q, dt){
+  const k = damp(16, dt), moved = q.p.clone();
+  if(q.p.distanceTo(q.goal) > 25) q.p.copy(q.goal); else q.p.lerp(q.goal, k);
+  const flat = Math.hypot(q.p.x-moved.x, q.p.z-moved.z)/Math.max(dt, 1e-3);
+  q.f.root.position.copy(q.p); turnToward(q.f.root, q.ry, k);
+  q.phase += Math.min(flat, 26)*dt*0.75;
+  const f = q.f;
+  if(q.anim===1) pose(f, [2.6,-0.35,0.6,0.9,-0.45,-1.4], [2.6,0.35,0.6,0.9,0.45,-1.4], 0, k);
+  else if(q.anim===2) pose(f, [0.3,-0.6,0.5,0.6,0,-1.3], [3.0,0.05,0.05,-0.2,0,-0.5], -0.4, k);
+  else if(q.anim===3) pose(f, [0.4,-0.2,1.8,-0.4,0,-0.3], [1.6,0.1,0.1,0.4,0,-0.4], -0.2, k);
+  else if(q.anim===4 || q.anim===5) pose(f, [-0.5,-0.7,0.5,-0.15,0,-0.3], [0.9,0.5,1.2,1.75,0,-0.05], 0.3, k);
+  else if(q.anim===6) pose(f, [0.5,-1.4,0.4,0.5,-0.2,-0.8], [0.5,1.4,0.4,-0.1,0.2,-0.4], -0.3, k);
+  else if(flat > 1) runPose(f, q.phase, Math.min(1.1, flat/18), k);
+  else pose(f, [0,-0.14,0.15,0,-0.05,0], [0,0.14,0.15,0,0.05,0], 0, k);
+  if(q.anchor) stretch(q.rope, q.p.clone().setY(q.p.y+1.1), q.anchor); else q.rope.visible = false;
+}
+// guests only draw the bad guys; the host runs them
+function guestEnemies(dt){
+  const k = damp(14, dt);
+  for(let i=enemies.length-1;i>=0;i--){
+    const e = enemies[i];
+    if(e.player !== undefined || !e.goal) continue;
+    const before = e.p.clone(); e.p.lerp(e.goal, k);
+    const speed = Math.hypot(e.p.x-before.x, e.p.z-before.z)/Math.max(dt, 1e-3);
+    e.f.root.position.copy(e.p); turnToward(e.f.root, e.ry, k);
+    e.alert.visible = e.windup > 0; e.alert.rotation.y += dt*9; e.wrap.visible = e.stun > 0;
+    if(e.ko){ e.f.root.rotation.x += (-1.5 - e.f.root.rotation.x)*k; e.f.root.position.y = 0.35; }
+    else if(e.windup > 0) pose(e.f, [0.3,-0.2,1.2,0.2,0,-0.2], [2.8,0.2,0.8,-0.2,0,-0.2], 0.15, k);
+    else if(speed > 0.6){ e.phase += speed*dt*1.3; runPose(e.f, e.phase, Math.min(1, speed/10), k); }
+    else pose(e.f, [0.6,-0.15,1.7,0.15,-0.08,-0.2], [0.8,0.15,1.6,-0.15,0.08,-0.2], 0, k);
+  }
+}
+function applyWorld(m){
+  for(const [key, s] of Object.entries(m.players||{})){
+    const id = Number(key);
+    if(id !== net.id && id >= 0 && id < 4) applyState(net.peers.get(id) || addPeer(id), s);
+  }
+  for(const id of [...net.peers.keys()]) if(!(id in m.players)) dropPeer(id);
+  if(Array.isArray(m.scores)) net.scores = m.scores.slice(0,4).map(v => num(v));
+  if(net.mode === 'versus') return;
+  const seen = new Set();
+  for(const r of (m.enemies||[]).slice(0,40)){
+    let e = enemies.find(e => e.player === undefined && e.id === r[0]);
+    if(!e){
+      e = spawnEnemy(num(r[1]), num(r[3])); e.id = r[0]; e.goal = e.p.clone();
+      if(r[5]){ e.boss = true; e.f.root.scale.setScalar(1.7); }
+    }
+    e.goal.set(num(r[1]), num(r[2]), num(r[3])); e.ry = num(r[4], 100);
+    e.stun = r[6]; e.windup = r[7]; e.ko = r[8]; seen.add(e);
+  }
+  for(let i=enemies.length-1;i>=0;i--){
+    const e = enemies[i];
+    if(e.player === undefined && !seen.has(e)){ removeEnemy(e); enemies.splice(i,1); }
+  }
+  const newWave = num(m.wave), beaten = num(m.cleared);
+  if(newWave > wave) say(`WAVE ${newWave} — the Rust Crew is here`);
+  if(beaten > raid.cleared){ hp = Math.min(100, hp+35); say(`Raid ${beaten} cleared!`, 1.8); }
+  wave = newWave; raid.cleared = beaten;
+}
+function updateNet(dt){
+  for(const q of net.peers.values()) drawPeer(q, dt);
+  net.tick -= dt; if(net.tick > 0) return;
+  net.tick = 1/15;
+  if(net.guest){ toHost({t:'me', s:myState()}); return; }
+  const players = {0: myState()};
+  for(const [id, q] of net.peers) players[id] = [q.goal.x, q.goal.y, q.goal.z, q.ry, q.anim, q.anchor?1:0, q.anchor?.x||0, q.anchor?.y||0, q.anchor?.z||0, 0];
+  const list = enemies.filter(e => e.player === undefined).map(e =>
+    [e.id, e.p.x, e.p.y, e.p.z, e.f.root.rotation.y, e.boss?1:0, e.stun>0?1:0, e.windup>0?1:0, e.ko>0?1:0]);
+  for(const id of net.conns.keys()) toPlayer(id, {t:'world', players, enemies:list, wave, cleared:raid.cleared, scores:net.scores});
+}
+function fromGuest(id, m){
+  const q = net.peers.get(id); if(!q || !m) return;
+  if(m.t === 'me') applyState(q, m.s);
+  else if(m.t === 'ehit'){
+    const e = enemies.find(e => e.player === undefined && e.id === m.id); if(!e) return;
+    if(m.sec){ e.stun = clamp(num(m.sec), 0, 5); e.windup = 0; return; }
+    const mine = P.clone(); P.copy(q.p);            // knock them away from the friend who hit
+    hitEnemy(e, clamp(num(m.dmg), 0, 8), clamp(num(m.push), 0, 80)); P.copy(mine);
+  } else if(m.t === 'pvp'){
+    const msg = {...m, by:id};
+    if(m.to === 0) gotPvp(msg); else toPlayer(m.to, msg);
+  } else if(m.t === 'ko') score(m.by);
+}
+function netLine(){
+  if(!net.on) return '';
+  const ids = [net.id, ...net.peers.keys()].sort();
+  if(net.mode === 'coop') return `<br><b>Team up:</b> ${ids.length} player${ids.length>1?'s':''} (friends are purple dots)`;
+  return '<br><b>Versus KOs:</b> ' + ids.map(i => `${i===net.id?'You':'P'+(i+1)} ${net.scores[i]}`).join(' · ');
+}
+const loadPeer = () => window.Peer ? Promise.resolve() : new Promise((ok, fail) => {
+  const tag = document.createElement('script');
+  tag.src = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
+  tag.onload = ok; tag.onerror = fail; document.head.appendChild(tag);
+});
+function startNet(mode){
+  net.on = true; net.mode = mode; net.scores = [0,0,0,0];
+  clearEnemies(); raid.cleared = 0; raid.active = raid.fighting = false; wave = 0; waveT = 6;
+  $('modes').style.display = 'none'; respawn();
+}
+async function host(mode){
+  status('Making your invite link…');
+  try { await loadPeer(); } catch { return status('Could not load the friend link. Check your internet.'); }
+  const code = 'webmaster-' + [...crypto.getRandomValues(new Uint8Array(9))].map(b => (b%36).toString(36)).join('');
+  const peer = new Peer(code);
+  peer.on('error', () => status('The friend link failed. Reload the page and try again.'));
+  peer.on('open', () => {
+    startNet(mode);
+    $('link').value = `${location.origin}${location.pathname}?room=${code}`;
+    $('invite').style.display = 'block';
+    status('Send this link to your friends, then tap PLAY. Keep the game open while they play.');
+  });
+  peer.on('connection', c => {
+    const id = [1,2,3].find(i => !net.conns.has(i));
+    if(id === undefined) return c.on('open', () => { c.send({t:'full'}); });
+    net.conns.set(id, c);
+    c.on('open', () => { addPeer(id); c.send({t:'hi', id, mode:net.mode}); say('A friend joined!', 2); status('A friend joined. Tap PLAY.'); });
+    c.on('data', m => fromGuest(id, m));
+    c.on('close', () => { net.conns.delete(id); dropPeer(id); say('A friend left', 2); });
+  });
+}
+async function join(code){
+  $('modes').style.display = 'none'; play.style.display = 'none';
+  status('Joining your friend’s game…');
+  try { await loadPeer(); } catch { return status('Could not load the friend link. Check your internet.'); }
+  const lost = text => { status(text); say(text, 4); play.style.display = ''; };
+  const peer = new Peer();
+  peer.on('error', () => lost('Could not join. Ask your friend for a new link.'));
+  peer.on('open', () => {
+    const c = net.host = peer.connect(code, {reliable:true});
+    const slow = setTimeout(() => { if(!net.on) lost('No answer. Is your friend’s game still open?'); }, 15000);
+    c.on('data', m => {
+      if(m.t === 'full') return lost('That game is full (4 players).');
+      if(m.t === 'hi' && [1,2,3].includes(m.id)){
+        clearTimeout(slow); net.id = m.id; net.guest = true; startNet(m.mode === 'versus' ? 'versus' : 'coop');
+        play.style.display = ''; play.textContent = 'PLAY';
+        status(net.mode === 'versus' ? 'Joined! It’s you against your friends.' : 'Joined! Team up against the Rust Crew.');
+      } else if(!net.on) return;
+      else if(m.t === 'world') applyWorld(m);
+      else if(m.t === 'hurt'){ if(takeHit(clamp(num(m.dmg),0,40), num(m.dx,1)*6, num(m.dz,1)*6)) knockedOut(); }
+      else if(m.t === 'pvp') gotPvp(m);
+    });
+    c.on('close', () => {
+      for(const id of [...net.peers.keys()]) dropPeer(id);
+      net.on = net.guest = false; net.mode = 'solo'; net.id = 0; clearEnemies(); waveT = 5;
+      lost('Your friend ended the game. You’re playing solo now.');
+    });
+  });
+}
+$('coop').addEventListener('click', () => host('coop'));
+$('versus').addEventListener('click', () => host('versus'));
+$('copy').addEventListener('click', () => {
+  $('link').select();
+  navigator.clipboard?.writeText($('link').value).then(() => status('Link copied. Send it to your friends.'), () => {});
+});
+const room = new URLSearchParams(location.search).get('room');
+if(room && /^webmaster-[a-z0-9]{9}$/.test(room)) join(room);
+
 // for testing from the console
-window.game = {P, V, kick, flipKick, flipping:() => !!flip, raid, raidStats, gear, stunPods, keys, enemies, buildings, frame, startSwing, stopSwing, webShot, punch, jump, reset, startWave,
+window.game = {net, P, V, kick, flipKick, flipping:() => !!flip, raid, raidStats, gear, stunPods, keys, enemies, buildings, frame, startSwing, stopSwing, webShot, punch, jump, reset, startWave,
   state:() => ({grounded, wall:!!wall, tether:!!tether, zip:!!zip, hp, knocked, wave, playing}),
   look:(y,p) => { yaw = y; pitch = p; }};
 </script>
