@@ -57,6 +57,7 @@
   #pay{position:fixed;left:50%;top:40%;transform:translateX(-50%);font-size:28px;font-weight:800;color:#8dff6a;text-shadow:0 2px 6px #000;pointer-events:none;opacity:0;transition:opacity .3s}
   #buy{display:none;position:fixed;left:50%;bottom:16%;transform:translateX(-50%);z-index:2;pointer-events:auto;white-space:nowrap;font-size:15px}
   body.touch #cash{font-size:18px}
+  #joinlog{margin-top:10px;font-size:14px;color:#5fe3d0;max-height:80px;overflow:auto}
   #joined{position:fixed;left:50%;top:70px;transform:translate(-50%,-140px);z-index:3;background:#5fe3d0;color:#10142a;font-weight:800;padding:10px 20px;border-radius:30px;white-space:nowrap;pointer-events:none;opacity:0;transition:.35s}
   #joined.show{transform:translate(-50%,0);opacity:1}
 </style>
@@ -114,6 +115,7 @@
   <button id="play">PLAY</button>
   <button id="join" style="display:none">JOIN GAME</button>
   <div id="modes"><button id="coop">TEAM UP WITH FRIENDS</button><button id="versus">FIGHT YOUR FRIENDS</button></div>
+  <div id="joinlog"></div>
   <div id="invite"><input id="link" readonly> <button id="copy">COPY LINK</button></div>
   <div id="status"></div>
 </div></div>
@@ -1311,7 +1313,7 @@ addEventListener('mousemove', e => {
 });
 const menu = $('menu'), play = $('play');
 const lock = () => { if(TOUCH) return; try { renderer.domElement.requestPointerLock()?.catch?.(()=>{}); } catch {} };
-play.addEventListener('click', e => { e.stopPropagation(); play.blur(); menu.style.display = 'none'; playing = true; lock(); });
+play.addEventListener('click', e => { e.stopPropagation(); play.blur(); menu.style.display = 'none'; playing = true; pingOwner(); lock(); });
 renderer.domElement.addEventListener('click', () => { if(playing && !document.pointerLockElement) lock(); });
 function pause(){
   if(!playing) return;
@@ -1678,6 +1680,31 @@ function joinedPop(name){
   $('joined').classList.add('show'); clearTimeout(popTimer);
   popTimer = setTimeout(() => $('joined').classList.remove('show'), 4000);
 }
+// tell the host someone joined, even while they are looking at another window
+const title = document.title;
+addEventListener('visibilitychange', () => { if(!document.hidden) document.title = title; });
+function alertHost(name){
+  const li = document.createElement('div');
+  li.textContent = `${name} joined at ${new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})}`;
+  $('joinlog').prepend(li);
+  if(!document.hidden) return;
+  document.title = `👋 ${name} joined!`;
+  try {
+    if(window.Notification?.permission === 'granted'){
+      const n = new Notification('Web Master with Friends', {body:`${name} joined your game`});
+      n.onclick = () => { window.focus(); n.close(); };
+    }
+  } catch {}                                   // some phones don't allow these from a web page
+}
+// tell the game's owner that someone is playing. No names or other details are sent.
+const PING = 'https://ntfy.sh/webmaster-joins-8250ecf44096a867';
+let pinged = false;
+function pingOwner(){
+  if(pinged || location.hostname !== 'mrnewcoder1.github.io') return;
+  pinged = true;
+  const body = net.guest ? 'Someone joined a friend\'s game' : 'Someone started playing';
+  fetch(PING, {method:'POST', body, referrerPolicy:'no-referrer'}).catch(() => {});
+}
 function addPeer(id){
   const look = LOOKS[id], f = figure({suit:look[0], trim:look[1], legs:0x1c2140, eye:look[2]});
   const extra = () => { const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.01), ropeMat); m.visible = false; f.root.add(m); return m; };
@@ -1816,6 +1843,7 @@ function startNet(mode){
 async function host(mode){
   const name = myName(); if(!name) return;
   net.names = {0:name};
+  try { if(window.Notification?.permission === 'default') Notification.requestPermission(); } catch {}
   status('Making your invite link…');
   try { await loadPeer(); } catch { return status('Could not load the friend link. Check your internet.'); }
   const code = 'webmaster-' + [...crypto.getRandomValues(new Uint8Array(9))].map(b => (b%36).toString(36)).join('');
@@ -1838,7 +1866,7 @@ async function host(mode){
       if(free === undefined) return c.send({t:'full'});
       id = free; net.conns.set(id, c); net.names[id] = wanted; addPeer(id);
       c.send({t:'hi', id, mode:net.mode});
-      joinedPop(wanted); status(`${wanted} joined. Tap PLAY.`);
+      joinedPop(wanted); alertHost(wanted); status(`${wanted} joined. Tap PLAY.`);
     });
     c.on('close', () => {
       if(id === null) return;
