@@ -239,7 +239,7 @@ let seed = 7;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const buildings = [], cells = [];     // building outlines, and the solid boxes in each block
 const ROOM = 10;                        // ceiling height inside the lair
-const SPACING = 46, N = 10, LIMIT = SPACING*(N+0.5);
+const SPACING = 46, N = 16, LIMIT = SPACING*(N+0.5);
 
 function canvasTex(size, draw){
   const c = document.createElement('canvas'); c.width = c.height = size;
@@ -326,18 +326,62 @@ function addLairTower(cx, cz, w, d, h, villain, tint){
   if(!tint) for(const z of [-7,7]){ const l = new THREE.PointLight(villain?0xffa08a:0xbfe8ff, 220, 34, 1.8); l.position.set(cx, ROOM-2, cz+z); scene.add(l); }
   buildings.push(whole); cells.push(solids);
 }
-function addBuilding(cx, cz, w, d, h){
-  const geo = new THREE.BoxGeometry(w, h, d);
-  const uv = geo.attributes.uv, nrm = geo.attributes.normal;
-  for(let i=0;i<uv.count;i++){
-    const across = Math.abs(nrm.getX(i)) > 0.5 ? d : w;
-    uv.setXY(i, uv.getX(i)*Math.round(across/4)/4, uv.getY(i)*Math.round(h/4)/4);
+const DOOR = 6, DOORH = 4.2, T = 0.8;                // doorway width and height, wall thickness
+const floorMat = std(0x56506a), doorMat = std(0xffd27a,{emissive:0xffc466, emissiveIntensity:1.1});
+// inside walls: plain, warm colours that stay readable without real lights
+const roomMats = [0x9c7b66,0x5f7f8c,0x8a6f9c,0x6f8f6a].map(c => std(c,{emissive:c, emissiveIntensity:0.22}));
+const ceilMat = std(0xd8d2c4,{emissive:0xd8d2c4, emissiveIntensity:0.18});
+function face(w, h, mat, x, y, z, rx, ry){
+  const o = mesh(new THREE.PlaneGeometry(w, h), mat, x, y, z, scene, false);
+  o.rotation.set(rx, ry, 0);
+}
+function addBuilding(cx, cz, w, d, h, open=true){
+  const wm = wallMats[(rnd()*wallMats.length)|0], sm = shopMats[(rnd()*4)|0];
+  const floorH = open ? ROOM : 0;
+  // a box whose windows stay the same size however big it is
+  const panel = (bw, bh, bd, mat, x, y, z, tile, cast) => {
+    const geo = new THREE.BoxGeometry(bw, bh, bd), uv = geo.attributes.uv, n = geo.attributes.normal;
+    for(let i=0;i<uv.count;i++){
+      const across = Math.abs(n.getX(i)) > 0.5 ? bd : bw;
+      if(tile === 4) uv.setXY(i, uv.getX(i)*Math.max(1, Math.round(across/4))/4, uv.getY(i)*Math.max(1, Math.round(bh/4))/4);
+      else uv.setX(i, uv.getX(i)*Math.max(1, Math.round(across/tile)));
+    }
+    return mesh(geo, mat, x, y, z, scene, cast);
+  };
+  panel(w, h-floorH, d, wm, cx, floorH+(h-floorH)/2, cz, 4, true);
+  const [x0,x1,z0,z1] = [cx-w/2, cx+w/2, cz-d/2, cz+d/2];
+  const solid = {min:[x0,0,z0], max:[x1,h,z1]};
+  const solids = [];
+  if(!open) solids.push(solid);
+  else {
+    solids.push({min:[x0,ROOM,z0], max:[x1,h,z1], whole:solid});
+    const side = (w-DOOR)/2;
+    const wall = (ax,bx,az,bz,y0) => {
+      const ww = bx-ax, dd = bz-az, x = (ax+bx)/2, z = (az+bz)/2;
+      if(y0 === 0) panel(ww, 4, dd, sm, x, 2, z, 9, false);                        // shop front
+      panel(ww, ROOM-(y0||4), dd, wm, x, ((y0||4)+ROOM)/2, z, 4, true);
+      solids.push({min:[ax,y0,az], max:[bx,ROOM,bz], whole:solid});
+    };
+    wall(x0, x1, z0, z0+T, 0);
+    wall(x0, x0+T, z0+T, z1-T, 0);
+    wall(x1-T, x1, z0+T, z1-T, 0);
+    wall(x0, x0+side, z1-T, z1, 0);
+    wall(x1-side, x1, z1-T, z1, 0);
+    wall(cx-DOOR/2, cx+DOOR/2, z1-T, z1, DOORH);
+    for(const x of [-DOOR/2, DOOR/2]) box(0.25, DOORH, 0.25, doorMat, cx+x, DOORH/2, z1+0.05, scene, false);
+    box(w-1.6, 0.08, d-1.6, floorMat, cx, 0.05, cz, scene, false);
+    const room = roomMats[(rnd()*roomMats.length)|0], e = T + 0.03, inW = w - 2*T, inD = d - 2*T, half = side - T;
+    face(inW, ROOM, room, cx, ROOM/2, z0+e, 0, 0);
+    face(inD, ROOM, room, x0+e, ROOM/2, cz, 0, Math.PI/2);
+    face(inD, ROOM, room, x1-e, ROOM/2, cz, 0, -Math.PI/2);
+    for(const k of [-1,1]) face(half, ROOM, room, cx+k*(DOOR/2+half/2), ROOM/2, z1-e, 0, Math.PI);
+    face(DOOR, ROOM-DOORH, room, cx, (ROOM+DOORH)/2, z1-e, 0, Math.PI);
+    face(inW, inD, ceilMat, cx, ROOM-0.04, cz, Math.PI/2, 0);
+    box(Math.min(w-4,6), 0.12, 0.5, doorMat, cx, ROOM-0.1, cz, scene, false);      // ceiling lamp
+    box(1.6, 1.6, 1.6, woodMat, x0+2, 0.85, z0+2);
+    solids.push({min:[x0+1.2,0,z0+1.2], max:[x0+2.8,1.65,z0+2.8], whole:solid});
   }
-  mesh(geo, wallMats[(rnd()*wallMats.length)|0], cx, h/2, cz);
-  const shop = box(w+0.5, 4, d+0.5, shopMats[(rnd()*4)|0], cx, 2, cz, scene, false);
-  { const u = shop.geometry.attributes.uv, n = shop.geometry.attributes.normal;
-    for(let i=0;i<u.count;i++) u.setX(i, u.getX(i)*Math.round((Math.abs(n.getX(i))>0.5 ? d : w)/9)); }
-  box(w+1.4, 0.4, d+1.4, trimMat, cx, 4.2, cz);
+  for(const z of open ? [-1,1] : []){ box(w+1.4, 0.4, 0.7, trimMat, cx, 4.4, cz+z*d/2); box(0.7, 0.4, d, trimMat, cx+z*w/2, 4.4, cz); }
   box(w+0.8, 0.5, d+0.8, trimMat, cx, h-0.3, cz);
   box(w-0.6, 0.1, d-0.6, roofMat, cx, h, cz, scene, false);
   if(rnd() < 0.5) box(3, 1.6, 3, metalMat, cx+w*0.22, h+0.8, cz-d*0.2);
@@ -350,9 +394,8 @@ function addBuilding(cx, cz, w, d, h){
     box(0.25, 10, 0.25, metalMat, cx, h+5, cz);
     mesh(new THREE.SphereGeometry(0.35,8,8), new THREE.MeshBasicMaterial({color:0xff3030}), cx, h+10, cz, scene, false);
   }
-  const solid = {min:[cx-w/2, 0, cz-d/2], max:[cx+w/2, h, cz+d/2]};
   buildings.push(solid);
-  return solid;
+  return solids;
 }
 const firstPiece = scene.children.length;
 // every block is packed: one wide building, two halves, or four towers with alleys between
@@ -360,13 +403,13 @@ const BLOCK = 28.5, ALLEY = 3, HALF = (BLOCK-ALLEY)/2, OFF = (HALF+ALLEY)/2;
 const height = () => 20 + Math.pow(rnd(),1.6)*85;
 function fillBlock(cx, cz){
   const r = rnd();
-  if(r < 0.3) return [addBuilding(cx, cz, BLOCK, BLOCK, height())];
+  if(r < 0.3) return addBuilding(cx, cz, BLOCK, BLOCK, height());
   if(r < 0.65){
     const across = rnd() < 0.5;
-    return [-OFF, OFF].map(o => across ? addBuilding(cx+o, cz, HALF, BLOCK, height())
+    return [-OFF, OFF].flatMap(o => across ? addBuilding(cx+o, cz, HALF, BLOCK, height())
                                        : addBuilding(cx, cz+o, BLOCK, HALF, height()));
   }
-  return [[-1,-1],[1,-1],[-1,1],[1,1]].map(([x,z]) => addBuilding(cx+x*OFF, cz+z*OFF, HALF, HALF, height()));
+  return [[-1,-1],[1,-1],[-1,1],[1,1]].flatMap(([x,z]) => addBuilding(cx+x*OFF, cz+z*OFF, HALF, HALF, height()));
 }
 for(let i=-N;i<=N;i++) for(let j=-N;j<=N;j++){
   if(i===1 && j===-2) addLairTower(i*SPACING, j*SPACING, 30, 30, 160);
@@ -380,8 +423,9 @@ for(let i=-N;i<=N;i++) for(let j=-N;j<=N;j++){
 // skyline past the edge of the play area, so the city has no empty border (scenery only)
 const solidCount = buildings.length;
 for(let i=-N-4;i<=N+4;i++) for(let j=-N-4;j<=N+4;j++)
-  if(Math.abs(i)>N || Math.abs(j)>N) addBuilding(i*SPACING, j*SPACING, BLOCK+1, BLOCK+1, height());
+  if(Math.abs(i)>N || Math.abs(j)>N) addBuilding(i*SPACING, j*SPACING, BLOCK+1, BLOCK+1, height(), false);
 buildings.length = solidCount;
+const chunks = [];
 { const groups = new Map();
   for(const o of scene.children.slice(firstPiece).filter(o => o.isMesh && !o.material.transparent)){
     const key = [o.material.uuid, o.castShadow, Math.round(o.position.x/(SPACING*4)), Math.round(o.position.z/(SPACING*4))].join();
@@ -390,7 +434,8 @@ buildings.length = solidCount;
   }
   for(const list of groups.values()){
     const geos = list.map(o => { o.updateMatrix(); scene.remove(o); return o.geometry.applyMatrix4(o.matrix); });
-    mesh(mergeGeometries(geos), list[0].material, 0,0,0, scene, list[0].castShadow);
+    const part = mesh(mergeGeometries(geos), list[0].material, 0,0,0, scene, list[0].castShadow);
+    part.geometry.computeBoundingSphere(); chunks.push(part);
     geos.forEach(g => g.dispose());
   }
 }
@@ -483,7 +528,8 @@ function knockedOut(){
 }
 const shopAt = p => SHOP.find(it => Math.abs(p.x-it.cell[0]*SPACING) < 14 && Math.abs(p.z-it.cell[1]*SPACING) < 14);
 const overLair = p => Math.abs(p.x-LX) < 15 && Math.abs(p.z-LZ) < 15;
-const indoors = () => (overLair(P) || overBase(P) || !!shopAt(P)) && P.y < ROOM;
+const insideBuilding = p => nearby(p.x, p.z).some(q => { const b = q.whole || q; return p.x > b.min[0] && p.x < b.max[0] && p.z > b.min[2] && p.z < b.max[2]; });
+const indoors = () => P.y < ROOM && insideBuilding(P);
 const inLair = () => overLair(P) && (P.y > LH || P.y < ROOM);
 let wasInLair = false;
 // only the buildings in the cells around a point
@@ -530,7 +576,7 @@ instances(new THREE.CylinderGeometry(0.2,0.3,2,6).translate(0,1,0), woodMat, tre
 instances(new THREE.IcosahedronGeometry(1.5,1).translate(0,2.9,0), std(0x3f8f5a,{flatShading:true}), trees);
 
 const cars = [];
-for(let k=0;k<200;k++){
+for(let k=0;k<450;k++){
   const line = ((rnd()*(2*N))|0) - N + 0.5, alongX = k%2===0, dir = rnd()<0.5?1:-1;
   cars.push({line:line*SPACING + dir*2.8, alongX, dir, s:(rnd()*2-1)*LIMIT, v:9+rnd()*9});
 }
@@ -682,7 +728,7 @@ const beaconGeo = new THREE.TorusGeometry(2.2, 0.25, 10, 32);
 const beaconMat = new THREE.MeshBasicMaterial({color:0x5fffe0});
 for(let k=0;k<20;k++){
   const i = ((rnd()*13)|0) - 6, j = ((rnd()*13)|0) - 6;
-  const b = cells[(i+N)*(2*N+1) + (j+N)][0];       // over a roof in that block
+  const first = cells[(i+N)*(2*N+1) + (j+N)][0], b = first.whole || first;       // over a roof in that block
   const at = k%2 ? [(b.min[0]+b.max[0])/2, b.max[1]+9, (b.min[2]+b.max[2])/2] : [(i+0.5)*SPACING, 14+rnd()*30, j*SPACING+(rnd()-0.5)*20];
   beacons.push(mesh(beaconGeo, beaconMat, ...at, scene, false));
 }
@@ -1496,6 +1542,7 @@ function animate(dt){
   camera.fov += (68 + Math.min(22, Math.max(0, speed-16)*0.45) - camera.fov)*damp(5, dt);
   camera.updateProjectionMatrix();
   sky.position.copy(camera.position);
+  for(const c of chunks){ const b = c.geometry.boundingSphere; c.visible = Math.hypot(b.center.x-camera.position.x, b.center.z-camera.position.z) - b.radius < 650; }
   sun.position.copy(viewP).addScaledVector(sunDir, 220); sun.target.position.copy(viewP);
 }
 
