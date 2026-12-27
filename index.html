@@ -57,6 +57,8 @@
   #pay{position:fixed;left:50%;top:40%;transform:translateX(-50%);font-size:28px;font-weight:800;color:#8dff6a;text-shadow:0 2px 6px #000;pointer-events:none;opacity:0;transition:opacity .3s}
   #buy{display:none;position:fixed;left:50%;bottom:16%;transform:translateX(-50%);z-index:2;pointer-events:auto;white-space:nowrap;font-size:15px}
   body.touch #cash{font-size:18px}
+  #joined{position:fixed;left:50%;top:70px;transform:translate(-50%,-140px);z-index:3;background:#5fe3d0;color:#10142a;font-weight:800;padding:10px 20px;border-radius:30px;white-space:nowrap;pointer-events:none;opacity:0;transition:.35s}
+  #joined.show{transform:translate(-50%,0);opacity:1}
 </style>
 <script type="importmap">{"imports":{
   "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -69,6 +71,7 @@
 <div id="cross"></div>
 <div id="flash"></div>
 <div id="pay"></div>
+<div id="joined"></div>
 <div id="pad">
   <div id="stick"><div id="nub"></div></div>
   <button data-key="KeyQ" style="right:92px;bottom:24px"><b>Q</b>PUNCH</button>
@@ -80,12 +83,14 @@
   <button data-key="KeyX" style="right:168px;bottom:40px"><b>X</b>DODGE</button>
   <button data-key="KeyG" style="right:168px;bottom:112px"><b>G</b>STUN</button>
   <button data-key="KeyT" style="right:168px;bottom:184px"><b>T</b>SWAP</button>
+  <button data-key="KeyH" style="right:168px;bottom:256px"><b>H</b>HERO</button>
+  <button data-key="KeyJ" style="right:96px;bottom:244px"><b>J</b>FLY</button>
   <button id="pausebtn" data-key="Escape" style="right:112px;top:8px;width:44px;height:44px">II</button>
 </div>
 <button id="buy" data-buy></button>
 <div id="menu"><div id="card">
   <h1>WEB MASTER WITH FRIENDS</h1>
-  <div>Earn $10 for every bad guy and spend it at 12 shop bases.</div>
+  <div>Earn $10 for every bad guy and spend it at shops and hero bases.</div>
   <table>
     <tr><td>Mouse / arrows</td><td>Look</td></tr>
     <tr><td>W A S D</td><td>Walk and run (Shift sprints)</td></tr>
@@ -99,7 +104,8 @@
     <tr><td>V or right click</td><td>Web a bad guy, or zip to a wall</td></tr>
     <tr><td>Swing into them</td><td>Flying kick</td></tr>
     <tr><td>B</td><td>Buy the item in a shop (gold dots on the map)</td></tr>
-    <tr><td>T</td><td>Switch weapon</td></tr>
+    <tr><td>T / H</td><td>Switch weapon / hero</td></tr>
+    <tr><td>J</td><td>Fly (Volt Pilot with jets)</td></tr>
     <tr><td>G</td><td>Stun pods (get them in the lair)</td></tr>
     <tr><td>R / Esc</td><td>Restart / pause</td></tr>
   </table>
@@ -197,14 +203,30 @@ const SHOP = [   // each price is double the one before; cell = which city block
 SHOP.push(
   {id:'scythe', name:'SCYTHE', cell:[-2,0], color:0x9b5cff, info:'Each punch sweeps everyone close', price:200},
   {id:'axe',    name:'AXE',    cell:[2,-1], color:0xff4d4d, info:'Huge punch damage', price:400});
+SHOP.push(
+  {id:'volt',    hero:true, name:'VOLT PILOT',   base:'VOLT HANGAR',  cell:[1,1],   color:0x4f8cff, info:'Power armor: you get hurt less', price:1000, dx:-5},
+  {id:'flight',             name:'FLIGHT JETS',                      cell:[1,1],   color:0x4f8cff, info:'Wear Volt Pilot and press J to fly', price:1500, dx:5},
+  {id:'comet',   hero:true, name:'COMET KID',    base:'COMET TOWER',  cell:[-1,-1], color:0xff6ad5, info:'Super speed and giant jumps', price:2000},
+  {id:'storm',   hero:true, name:'STORM CALLER', base:'STORM HALL',   cell:[-1,2],  color:0xb6f23a, info:'Punches arc lightning to a second bad guy', price:2500},
+  {id:'boulder', hero:true, name:'BOULDER',      base:'BOULDER CAVE', cell:[2,2],   color:0xc08a5a, info:'A rock giant: hits hard, hard to hurt', price:3000});
+// costumes: colours plus a few pieces of their own
+const COSTUMES = {
+  volt:    {colors:[0x8fa3bd,0x2f6fe0,0x20304f], size:1.05},
+  comet:   {colors:[0x2a1f4f,0xff6ad5,0x17122e], size:0.98},
+  storm:   {colors:[0x41505c,0xb6f23a,0x232b33], size:1.08},
+  boulder: {colors:[0x8a6f5c,0x5a463a,0x6b5546], size:1.3},
+};
+const HEROES = ['volt','comet','storm','boulder'];
+let skin = '', flying = false;          // '' means your own Web Master suit
 const WEAPONS = ['sword','scythe','axe','hammer'];   // you hold one of these at a time
 let weapon = null;
 let money = 0; const owned = {};
 try { const d = JSON.parse(localStorage.getItem(SAVE));
-  money = Math.max(0, Math.floor(d.money) || 0); for(const it of SHOP) owned[it.id] = !!d.owned?.[it.id]; weapon = d.weapon;
+  money = Math.max(0, Math.floor(d.money) || 0); for(const it of SHOP) owned[it.id] = !!d.owned?.[it.id]; weapon = d.weapon; skin = d.skin || '';
 } catch {}
 if(!owned[weapon]) weapon = WEAPONS.find(w => owned[w]) || null;
-function save(){ try { localStorage.setItem(SAVE, JSON.stringify({money, owned, weapon})); } catch {} }
+if(!HEROES.includes(skin) || !owned[skin]) skin = '';
+function save(){ try { localStorage.setItem(SAVE, JSON.stringify({money, owned, weapon, skin})); } catch {} }
 const maxHp = () => owned.heart ? 150 : 100;
 let payTimer = 0, payTo = 0;
 function earn(n){
@@ -329,20 +351,37 @@ function addBuilding(cx, cz, w, d, h){
     mesh(new THREE.SphereGeometry(0.35,8,8), new THREE.MeshBasicMaterial({color:0xff3030}), cx, h+10, cz, scene, false);
   }
   const solid = {min:[cx-w/2, 0, cz-d/2], max:[cx+w/2, h, cz+d/2]};
-  buildings.push(solid); cells.push([solid]);
+  buildings.push(solid);
+  return solid;
 }
 const firstPiece = scene.children.length;
+// every block is packed: one wide building, two halves, or four towers with alleys between
+const BLOCK = 28.5, ALLEY = 3, HALF = (BLOCK-ALLEY)/2, OFF = (HALF+ALLEY)/2;
+const height = () => 20 + Math.pow(rnd(),1.6)*85;
+function fillBlock(cx, cz){
+  const r = rnd();
+  if(r < 0.3) return [addBuilding(cx, cz, BLOCK, BLOCK, height())];
+  if(r < 0.65){
+    const across = rnd() < 0.5;
+    return [-OFF, OFF].map(o => across ? addBuilding(cx+o, cz, HALF, BLOCK, height())
+                                       : addBuilding(cx, cz+o, BLOCK, HALF, height()));
+  }
+  return [[-1,-1],[1,-1],[-1,1],[1,1]].map(([x,z]) => addBuilding(cx+x*OFF, cz+z*OFF, HALF, HALF, height()));
+}
 for(let i=-N;i<=N;i++) for(let j=-N;j<=N;j++){
-  const w = 18 + rnd()*9, d = 18 + rnd()*9;
-  const h = 20 + Math.pow(rnd(),1.6)*85;
   if(i===1 && j===-2) addLairTower(i*SPACING, j*SPACING, 30, 30, 160);
   else if(i===-2 && j===1) addLairTower(i*SPACING, j*SPACING, 30, 30, 150, true);
   else if(SHOP.some(it => it.cell[0]===i && it.cell[1]===j)){
     const it = SHOP.find(it => it.cell[0]===i && it.cell[1]===j);
     addLairTower(i*SPACING, j*SPACING, 28, 28, 34 + rnd()*30, false, it.color);
   }
-  else addBuilding(i*SPACING, j*SPACING, w, d, h);
+  else cells.push(fillBlock(i*SPACING, j*SPACING));
 }
+// skyline past the edge of the play area, so the city has no empty border (scenery only)
+const solidCount = buildings.length;
+for(let i=-N-4;i<=N+4;i++) for(let j=-N-4;j<=N+4;j++)
+  if(Math.abs(i)>N || Math.abs(j)>N) addBuilding(i*SPACING, j*SPACING, BLOCK+1, BLOCK+1, height());
+buildings.length = solidCount;
 { const groups = new Map();
   for(const o of scene.children.slice(firstPiece).filter(o => o.isMesh && !o.material.transparent)){
     const key = [o.material.uuid, o.castShadow, Math.round(o.position.x/(SPACING*4)), Math.round(o.position.z/(SPACING*4))].join();
@@ -355,7 +394,7 @@ for(let i=-N;i<=N;i++) for(let j=-N;j<=N;j++){
     geos.forEach(g => g.dispose());
   }
 }
-const lair = buildings[(1+N)*(2*N+1) + (-2+N)];
+const lair = cells[(1+N)*(2*N+1) + (-2+N)][0].whole;
 const LX = SPACING, LZ = -2*SPACING, LH = lair.max[1];
 { // open-sided hideout on the roof
   const dark = std(0x1c2140,{roughness:0.5, metalness:0.3});
@@ -591,7 +630,7 @@ function figure(c){
     ball(0.09, trim, 0,-0.45,-0.05, b, 0.95,0.65,1.75);
     return [a,b];
   };
-  const fig = {root, body, aL:arm(-1), aR:arm(1), lL:leg(-1), lR:leg(1)};
+  const fig = {root, body, cloth:[suit,trim,legs], base:[c.suit,c.trim,c.legs], aL:arm(-1), aR:arm(1), lL:leg(-1), lR:leg(1)};
   // join each joint's pieces into one mesh per material: far fewer draw calls
   for(const joint of [body, ...fig.aL, ...fig.aR, ...fig.lL, ...fig.lR]){
     const groups = new Map();
@@ -643,8 +682,8 @@ const beaconGeo = new THREE.TorusGeometry(2.2, 0.25, 10, 32);
 const beaconMat = new THREE.MeshBasicMaterial({color:0x5fffe0});
 for(let k=0;k<20;k++){
   const i = ((rnd()*13)|0) - 6, j = ((rnd()*13)|0) - 6;
-  const b = buildings[(i+N)*(2*N+1) + (j+N)];
-  const at = k%2 ? [i*SPACING, b.max[1]+9, j*SPACING] : [(i+0.5)*SPACING, 14+rnd()*30, j*SPACING+(rnd()-0.5)*20];
+  const b = cells[(i+N)*(2*N+1) + (j+N)][0];       // over a roof in that block
+  const at = k%2 ? [(b.min[0]+b.max[0])/2, b.max[1]+9, (b.min[2]+b.max[2])/2] : [(i+0.5)*SPACING, 14+rnd()*30, j*SPACING+(rnd()-0.5)*20];
   beacons.push(mesh(beaconGeo, beaconMat, ...at, scene, false));
 }
 
@@ -707,6 +746,7 @@ function shopModel(it){
   else if(it.id==='hammer'){ add(new THREE.BoxGeometry(1.2,0.6,0.6), glow, 0,0.6); add(new THREE.CylinderGeometry(0.09,0.09,1.5,8), woodMat, 0,-0.35); }
   else if(it.id==='scythe'){ add(new THREE.CylinderGeometry(0.07,0.07,2,8), woodMat); add(new THREE.TorusGeometry(0.8,0.07,6,20,Math.PI*0.6), glow, -0.75,0.25).rotation.z = 0.25; }
   else if(it.id==='axe'){ add(new THREE.CylinderGeometry(0.09,0.09,1.9,8), woodMat); add(new THREE.CylinderGeometry(0.6,0.6,0.14,16,1,false,0,Math.PI), glow, 0.05,0.65).rotation.x = Math.PI/2; }
+  else if(it.id==='flight'){ for(const x of [-0.35,0.35]){ add(new THREE.CylinderGeometry(0.24,0.24,1.1,12), std(0x8fa3bd,{metalness:0.7, roughness:0.35}), x); add(new THREE.ConeGeometry(0.18,0.5,12), glow, x,-0.8).rotation.x = Math.PI; } }
   else if(it.id==='charm'){ add(new THREE.TorusGeometry(0.6,0.12,10,24), glow); add(new THREE.OctahedronGeometry(0.3), glow); }
   else if(it.id==='thunder'){ add(new THREE.BoxGeometry(0.8,0.8,0.8), glow); for(const x of [-0.7,0.7]) add(new THREE.OctahedronGeometry(0.22), glow, x,0.4); }
   else if(it.id==='robot'){ add(new THREE.SphereGeometry(0.5,16,12), metalMat); add(new THREE.SphereGeometry(0.18,10,8), glow, 0,0,0.42); add(new THREE.TorusGeometry(0.75,0.07,8,24), glow).rotation.x = Math.PI/2; }
@@ -714,12 +754,13 @@ function shopModel(it){
   return g;
 }
 for(const it of SHOP){
-  const x = it.cell[0]*SPACING, z = it.cell[1]*SPACING;
+  const x = it.cell[0]*SPACING + (it.dx||0), z = it.cell[1]*SPACING;
   box(3,1.2,3, std(0x141a30,{metalness:0.5, roughness:0.4}), x, 0.6, z-5);
   box(3.2,0.15,3.2, glowMat(it.color), x, 1.25, z-5, scene, false);
-  it.item = shopModel(it); it.item.position.set(x, 2.8, z-5); scene.add(it.item);
+  if(it.hero){ const f = figure({suit:0x888888, trim:0x888888, legs:0x888888, eye:it.color}); dress(f, it.id); f.root.position.set(x, 2.5, z-5); it.item = f.root; }
+  else { it.item = shopModel(it); it.item.position.set(x, 2.8, z-5); scene.add(it.item); }
   const tag = label(`${it.name}  $${it.price}`, '#ffd23f'); tag.position.set(x, 5, z-5); tag.scale.set(7, 1.3, 1); scene.add(tag);
-  const sign = label(`SHOP: ${it.name} $${it.price}`, '#5fffe0'); sign.position.set(x, 9.2, z+15); sign.scale.set(11, 2, 1); scene.add(sign);
+  if(it.id !== 'flight'){ const sign = label(it.base || `SHOP: ${it.name} $${it.price}`, '#5fffe0'); sign.position.set(it.cell[0]*SPACING, 9.2, z+15); sign.scale.set(11, 2, 1); scene.add(sign); }
 }
 // what you see on the hero after buying
 const wear = {};
@@ -742,18 +783,62 @@ for(const arm of [hero.aL, hero.aR]) gearMesh('thunder', arm[1], new THREE.Octah
 const drone = new THREE.Group(); scene.add(drone); drone.visible = false;
 mesh(new THREE.SphereGeometry(0.26,14,10), metalMat, 0,0,0, drone, false);
 mesh(new THREE.TorusGeometry(0.4,0.04,8,20), glowMat(0x27d3ff), 0,0,0, drone, false).rotation.x = Math.PI/2;
-const suitMats = new Map(); hero.root.traverse(o => { if(o.material?.map === weave) suitMats.set(o.material, o.material.color.getHex()); });
+function dress(fig, id, gold){
+  const key = id + (gold ? '+gold' : ''); if(fig.worn === key) return; fig.worn = key;
+  const c = COSTUMES[id];
+  fig.cloth.forEach((m,i) => m.color.setHex(c ? c.colors[i] : gold ? [0xffc933,0xfff0b0,0x9a7414][i] : fig.base[i]));
+  fig.root.scale.setScalar(c ? c.size : 1);
+  if(fig.extra){ fig.body.remove(fig.extra); fig.extra.traverse(o => o.geometry?.dispose()); }
+  const g = fig.extra = new THREE.Group(); fig.body.add(g);
+  const add = (geo,m,x,y,z) => mesh(geo, m, x,y,z, g, false);
+  if(id==='volt'){
+    for(const x of [-0.4,0.4]) add(new THREE.BoxGeometry(0.3,0.16,0.32), fig.cloth[1], x,0.64,0);
+    for(const x of [-0.18,0.18]){ add(new THREE.BoxGeometry(0.16,0.52,0.2), fig.cloth[0], x,0.3,0.3); add(new THREE.ConeGeometry(0.08,0.18,8), glowMat(0x6fd8ff,2), x,-0.03,0.3).rotation.x = Math.PI; }
+    add(new THREE.BoxGeometry(0.34,0.07,0.06), glowMat(0x6fd8ff,2), 0,0.93,-0.22);
+  }
+  if(id==='comet'){
+    for(let k=0;k<3;k++) add(new THREE.OctahedronGeometry(0.09-k*0.02), glowMat(0xff6ad5,1.6), 0,1.17-k*0.04,k*0.14);
+    for(const x of [-0.4,0.4]) add(new THREE.OctahedronGeometry(0.13), glowMat(0xffe66a,1.2), x,0.62,0);
+  }
+  if(id==='storm'){
+    for(const x of [-0.14,0,0.14]) add(new THREE.ConeGeometry(0.045,0.24,6), glowMat(0xb6f23a,1.4), x,1.16,0);
+    add(new THREE.TorusGeometry(0.27,0.04,8,20), glowMat(0xb6f23a,1), 0,0.62,0).rotation.x = Math.PI/2;
+  }
+  if(id==='boulder'){
+    for(const [x,y,z,r] of [[-0.45,0.58,0,0.24],[0.45,0.58,0,0.24],[0,0.35,0.24,0.28],[-0.14,1.06,0,0.12],[0.12,1.08,0.04,0.1]]) add(new THREE.DodecahedronGeometry(r), fig.cloth[1], x,y,z);
+  }
+}
+function swapHero(){
+  if(!playing) return;
+  const mine = ['', ...HEROES.filter(h => owned[h])];
+  if(mine.length < 2) return say('Buy a hero at a hero base first', 1.8);
+  skin = mine[(mine.indexOf(skin)+1) % mine.length]; if(skin !== 'volt') flying = false; save();
+  say(skin ? `You are ${SHOP.find(i => i.id===skin).name}` : 'You are Web Master', 1.5);
+}
+function toggleFly(){
+  if(!playing) return;
+  if(skin !== 'volt' || !owned.flight) return say('Flying needs Volt Pilot and the Flight Jets', 2);
+  if(indoors()) return say('Fly outside', 1.2);
+  flying = !flying; tether = zip = wall = null;
+  if(flying){ V.y = 14; grounded = false; say('Flying! Look up or down to steer, J to land', 2); }
+}
 let droneT = 0, zapT = 0;
 const zap = makeRope();
 function nearShop(){
-  const it = shopAt(P);
-  return it && P.y < ROOM && Math.hypot(P.x-it.cell[0]*SPACING, P.z-(it.cell[1]*SPACING-5)) < 9 ? it : null;
+  if(P.y >= ROOM) return null;
+  let best = null, d = 9;
+  for(const it of SHOP){
+    const q = Math.hypot(P.x-(it.cell[0]*SPACING+(it.dx||0)), P.z-(it.cell[1]*SPACING-5));
+    if(q < d){ d = q; best = it; }
+  }
+  return best;
 }
 function buy(){
   const it = nearShop(); if(!playing || !it) return;
   if(owned[it.id]) return say(`You already own the ${it.name}`, 1.5);
+  if(it.id==='flight' && !owned.volt) return say('Buy the Volt Pilot first', 2);
   if(money < it.price) return say(`You need $${it.price - money} more`, 2);
-  money -= it.price; owned[it.id] = true; if(it.id==='heart') hp = maxHp(); if(WEAPONS.includes(it.id)) weapon = it.id; save();
+  money -= it.price; owned[it.id] = true; if(it.id==='heart') hp = maxHp(); if(WEAPONS.includes(it.id)) weapon = it.id; if(it.hero) skin = it.id; save();
   burst(it.item.position); say(`${it.name}! ${it.info}`, 3);
 }
 function swapWeapon(){
@@ -769,7 +854,7 @@ function updateShop(dt){
   if(here) shopLight.position.set(here.cell[0]*SPACING, ROOM-2, here.cell[1]*SPACING);
   for(const it of SHOP){ it.item.rotation.y += dt*1.1; it.item.visible = !owned[it.id]; }
   for(const [id, list] of Object.entries(wear)) list.forEach(o => o.visible = WEAPONS.includes(id) ? weapon===id : !!owned[id]);
-  for(const [m, c] of suitMats) m.color.setHex(owned.gold ? 0xffc933 : c);
+  dress(hero, skin, owned.gold);
   const it = nearShop(), btn = $('buy');
   btn.style.display = it && !owned[it.id] ? 'block' : 'none';
   if(it && !owned[it.id]) btn.textContent = money >= it.price ? `B · BUY ${it.name} $${it.price}` : `${it.name} $${it.price} (need $${it.price-money} more)`;
@@ -831,7 +916,7 @@ function say(text, sec=2){ $('msg').textContent = text; $('msg').style.opacity =
 function reset(){
   P.set(SPACING/2, H, SPACING/2); prevP.copy(P); viewP.copy(P); V.set(0,0,0);
   yaw = 0; pitch = 0.08; grounded = true;
-  wall = tether = zip = attack = flip = null; got = 0; time = 0; hp = maxHp(); knocked = 0; wave = 0; waveT = 2;
+  wall = tether = zip = attack = flip = null; got = 0; time = 0; flying = false; hp = maxHp(); knocked = 0; wave = 0; waveT = 2;
   clearEnemies(); raid.cleared = 0; raid.active = raid.fighting = false;
   beacons.forEach(b => b.visible = true);
 }
@@ -997,6 +1082,7 @@ function findAnchor(forZip){
 }
 function startSwing(){
   if(!playing || tether || indoors()) return;
+  flying = false;
   const hit = findAnchor(false);
   if(!hit) return;
   wall = zip = null;
@@ -1096,8 +1182,8 @@ function nearestSeen(range){
   return target;
 }
 function jump(){
-  if(wall) return;                      // on a wall, Space is the web climb
-  else if(grounded){ V.y = owned.jump ? 24 : 16; grounded = false; }
+  if(wall || flying) return;                      // on a wall, Space is the web climb
+  else if(grounded){ V.y = skin==='comet' ? 28 : owned.jump ? 24 : 16; grounded = false; }
   else if(tether){ stopSwing(); V.y += 7; }
 }
 
@@ -1115,6 +1201,8 @@ function press(code){
   if(code==='KeyG') stunPods();
   if(code==='KeyB') buy();
   if(code==='KeyT') swapWeapon();
+  if(code==='KeyH') swapHero();
+  if(code==='KeyJ') toggleFly();
   if(code==='KeyR'){ if(net.on) respawn(); else reset(); }
   if(code==='Escape') pause();
   if(code==='Space'){ spaceHeld = 0; spaceUsed = false; jump(); }
@@ -1215,7 +1303,7 @@ function step(dt){
   cooldown -= dt; comboT -= dt; sinceHit += dt; retry -= dt; dodgeT -= dt; dodgeCd -= dt; flipCd -= dt;
   foe = nearestFoe(14);
   spaceHeld = keys.Space ? spaceHeld + dt : 0;
-  if(spaceHeld > 0.15 && !spaceUsed && !wall && !zip) webToWall();
+  if(spaceHeld > 0.15 && !spaceUsed && !wall && !zip && !flying) webToWall();
   if(sinceHit > (owned.charm ? 2 : 4)) hp = Math.min(maxHp(), hp + (owned.charm ? 30 : 12)*dt);
   if(inLair()){ hp = Math.min(maxHp(), hp + 45*dt); if(!wasInLair && grounded){ say(indoors() ? "Welcome home — walk up to the gear" : "WEB MASTER'S LAIR — health restoring", 2.5); wasInLair = true; } }
   else wasInLair = false;
@@ -1240,7 +1328,12 @@ function step(dt){
     return;
   }
 
-  if(zip){
+  if(flying && indoors()) flying = false;
+  if(flying){                                  // jets: go where you look, Space rises
+    const dir = fwd().multiplyScalar(iz).add(new V3(Math.cos(yaw)*ix, keys.Space?1:0, -Math.sin(yaw)*ix));
+    if(dir.lengthSq() > 1) dir.normalize();
+    V.lerp(dir.multiplyScalar(sprint ? 75 : 42), damp(5, dt));
+  } else if(zip){
     zip.t += dt;
     const d = zip.a.clone().sub(P), dist = d.length();
     V.copy(d.normalize().multiplyScalar(gear.launcher ? 130 : 95));
@@ -1256,7 +1349,7 @@ function step(dt){
     const d = attack.e.p.clone().sub(P);
     if(d.length() > 2) V.copy(d.normalize().multiplyScalar(26)); else V.multiplyScalar(0.5);
   } else if(grounded && !tether){
-    const sp = (sprint ? SPRINT : foe ? 11 : WALK) * (owned.speed ? 1.35 : 1);
+    const sp = (sprint ? SPRINT : foe ? 11 : WALK) * (owned.speed ? 1.35 : 1) * (skin==='comet' ? 1.35 : 1);
     const k = damp(foe ? 24 : wish.lengthSq()?11:16, dt);
     V.x += (wish.x*sp - V.x)*k; V.z += (wish.z*sp - V.z)*k;
     V.y -= GRAV*dt;
@@ -1284,7 +1377,7 @@ function step(dt){
     if(!h) continue;
     const nx = h.axis===0 ? h.s : 0, nz = h.axis===2 ? h.s : 0;
     V.setComponent(h.axis, 0);
-    const climbing = wish.x*nx + wish.z*nz < -0.15 && !tether && !flip && !indoors();
+    const climbing = wish.x*nx + wish.z*nz < -0.15 && !tether && !flip && !flying && !indoors();
     if(zip || climbing){ wall = {b:h.b.whole||h.b, nx, nz}; zip = null; attack = null; V.set(0,0,0); }
   }
 
@@ -1312,7 +1405,8 @@ function step(dt){
     if(!attack.done && e && e.p.distanceTo(P) < reach){
       attack.done = true;
       const dmg = attack.kick || attack.n===3 ? 2 : 1, push = attack.kick ? 30 : attack.n===3 ? 40 : 10;
-      const extra = (!attack.kick ? (weapon==='axe' ? 3 : weapon==='sword' ? 1 : 0) : 0) + (attack.kick && weapon==='hammer' ? 2 : 0) + (owned.gold ? 2 : 0);
+      const extra = (!attack.kick ? (weapon==='axe' ? 3 : weapon==='sword' ? 1 : 0) : 0) + (attack.kick && weapon==='hammer' ? 2 : 0) + (owned.gold ? 2 : 0) + (skin==='boulder' ? 3 : skin==='storm' ? 1 : 0);
+      if(skin==='storm'){ const o = enemies.find(o => o !== e && !o.ko && o.p.distanceTo(e.p) < 9); if(o){ burst(o.p); hitEnemy(o, 2, 8); } }
       hitEnemy(e, dmg * (gear.gloves && !attack.kick ? 2 : 1) + extra, push * (gear.staff ? 1.6 : 1) * (attack.kick && weapon==='hammer' ? 1.6 : 1) * (!attack.kick && weapon==='axe' ? 1.5 : 1));
       if(weapon==='scythe' && !attack.kick)
         for(const o of enemies) if(o !== e && !o.ko && o.p.distanceTo(P) < 5){ burst(o.p); hitEnemy(o, 1 + (owned.gold?2:0), 14); }
@@ -1362,6 +1456,8 @@ function animate(dt){
     else if(attack.n===3) pose(f, [-0.6,-0.6,0.4,-0.3,0,-0.6], [0.6,0.6,0.4,1.7,0,-0.1], 0.35, q);
     else if(attack.n===2) pose(f, [1.6,-0.1,0.1,0.4,0,-0.4], [0.4,0.2,1.8,-0.4,0,-0.3], -0.2, q);
     else pose(f, [0.4,-0.2,1.8,-0.4,0,-0.3], [1.6,0.1,0.1,0.4,0,-0.4], -0.2, q);
+  } else if(flying){
+    pose(f, [3.0,-0.15,0.05,0.1,-0.05,-0.1], [3.0,0.15,0.05,-0.1,0.05,-0.1], -Math.min(1.3, flat/28), k);
   } else if(wall){
     const m = V.length() > 1 ? 1 : 0;
     pose(f, [2.6+s*0.5*m,-0.35,0.6-s*0.4*m, 0.9-s*0.5*m,-0.45,-1.4], [2.6-s*0.5*m,0.35,0.6+s*0.4*m, 0.9+s*0.5*m,0.45,-1.4], 0, k);
@@ -1489,7 +1585,7 @@ function respawn(){
 // returns true if it knocked you out
 function takeHit(dmg, kx, kz){
   if(zip || flip || dodgeT > 0) return false;
-  hp -= dmg * (owned.shield ? 0.7 : 1) * (owned.gold ? 0.5 : 1); sinceHit = 0; hurt = 0.5; wall = null; V.x += kx; V.z += kz;
+  hp -= dmg * (owned.shield ? 0.7 : 1) * (owned.gold ? 0.5 : 1) * (skin==='boulder' ? 0.5 : skin==='volt' ? 0.75 : 1); sinceHit = 0; hurt = 0.5; wall = null; V.x += kx; V.z += kz;
   return hp <= 0;
 }
 function sendHit(to, dmg, push, sec){
@@ -1529,6 +1625,12 @@ function tagPeer(q){
   if(q.tag){ q.f.root.remove(q.tag); q.tag.material.map.dispose(); q.tag.material.dispose(); }
   q.tagText = text; q.tag = label(text, '#ffffff'); q.tag.position.y = 1.85; q.tag.scale.set(3.2, 0.6, 1); q.f.root.add(q.tag);
 }
+let popTimer;
+function joinedPop(name){
+  $('joined').textContent = `👋 ${name} joined the game!`;
+  $('joined').classList.add('show'); clearTimeout(popTimer);
+  popTimer = setTimeout(() => $('joined').classList.remove('show'), 4000);
+}
 function addPeer(id){
   const look = LOOKS[id], f = figure({suit:look[0], trim:look[1], legs:0x1c2140, eye:look[2]});
   const extra = () => { const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.01), ropeMat); m.visible = false; f.root.add(m); return m; };
@@ -1546,15 +1648,16 @@ function dropPeer(id){
 function myState(){
   const a = tether?.a || zip?.a;
   const anim = wall ? 1 : flip ? 5 : attack ? (attack.kick ? 4 : 3) : a ? 2 : grounded ? 0 : 6;
-  return [P.x, P.y, P.z, hero.root.rotation.y, anim, a?1:0, a?.x||0, a?.y||0, a?.z||0, hp];
+  return [P.x, P.y, P.z, hero.root.rotation.y, anim, a?1:0, a?.x||0, a?.y||0, a?.z||0, hp, HEROES.indexOf(skin)];
 }
 function applyState(q, s){
   if(!Array.isArray(s)) return;
+  q.skin = HEROES[s[10]] || '';
   q.goal.set(num(s[0]), num(s[1]), num(s[2])); q.ry = num(s[3], 100); q.anim = num(s[4]);
   q.anchor = s[5] ? new V3(num(s[6]), num(s[7]), num(s[8])) : null;
 }
 function drawPeer(q, dt){
-  tagPeer(q);
+  tagPeer(q); dress(q.f, q.skin || '');
   const k = damp(16, dt), moved = q.p.clone();
   if(q.p.distanceTo(q.goal) > 25) q.p.copy(q.goal); else q.p.lerp(q.goal, k);
   const flat = Math.hypot(q.p.x-moved.x, q.p.z-moved.z)/Math.max(dt, 1e-3);
@@ -1587,7 +1690,11 @@ function guestEnemies(dt){
   }
 }
 function applyWorld(m){
-  if(m.names && typeof m.names === 'object') net.names = Object.fromEntries(Object.entries(m.names).slice(0,MAXP).map(([k,v]) => [k, cleanName(v)]));
+  if(m.names && typeof m.names === 'object'){
+    const next = Object.fromEntries(Object.entries(m.names).slice(0,MAXP).map(([k,v]) => [k, cleanName(v)]));
+    if(net.heard) for(const [k,v] of Object.entries(next)) if(Number(k) !== net.id && net.names[k] !== v) joinedPop(v);
+    net.heard = true; net.names = next;
+  }
   for(const [key, s] of Object.entries(m.players||{})){
     const id = Number(key);
     if(id !== net.id && id >= 0 && id < MAXP) applyState(net.peers.get(id) || addPeer(id), s);
@@ -1620,7 +1727,7 @@ function updateNet(dt){
   net.tick = net.conns.size > 4 ? 1/12 : 1/15;
   if(net.guest){ toHost({t:'me', s:myState()}); return; }
   const players = {0: myState()};
-  for(const [id, q] of net.peers) players[id] = [q.goal.x, q.goal.y, q.goal.z, q.ry, q.anim, q.anchor?1:0, q.anchor?.x||0, q.anchor?.y||0, q.anchor?.z||0, 0];
+  for(const [id, q] of net.peers) players[id] = [q.goal.x, q.goal.y, q.goal.z, q.ry, q.anim, q.anchor?1:0, q.anchor?.x||0, q.anchor?.y||0, q.anchor?.z||0, 0, HEROES.indexOf(q.skin)];
   const list = enemies.filter(e => e.player === undefined).map(e =>
     [e.id, e.p.x, e.p.y, e.p.z, e.f.root.rotation.y, e.boss?1:0, e.stun>0?1:0, e.windup>0?1:0, e.ko>0?1:0]);
   const short = v => Math.round(v*100)/100;              // two decimals is plenty
@@ -1654,6 +1761,7 @@ const loadPeer = () => window.Peer ? Promise.resolve() : new Promise((ok, fail) 
   tag.onload = ok; tag.onerror = fail; document.head.appendChild(tag);
 });
 function startNet(mode){
+  net.heard = false;
   net.on = true; net.mode = mode; net.scores = Array(MAXP).fill(0);
   clearEnemies(); raid.cleared = 0; raid.active = raid.fighting = false; wave = 0; waveT = 6;
   $('modes').style.display = 'none'; respawn();
@@ -1683,7 +1791,7 @@ async function host(mode){
       if(free === undefined) return c.send({t:'full'});
       id = free; net.conns.set(id, c); net.names[id] = wanted; addPeer(id);
       c.send({t:'hi', id, mode:net.mode});
-      say(`${wanted} joined!`, 2); status(`${wanted} joined. Tap PLAY.`);
+      joinedPop(wanted); status(`${wanted} joined. Tap PLAY.`);
     });
     c.on('close', () => {
       if(id === null) return;
@@ -1750,7 +1858,7 @@ $('buy').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropag
 $('buy').addEventListener('mousedown', e => e.stopPropagation());
 
 // for testing from the console
-window.game = {weapon:() => weapon, swapWeapon, SHOP, owned, buy, money:() => money, setMoney:v => { money = v; },net, P, V, kick, flipKick, flipping:() => !!flip, raid, raidStats, gear, stunPods, keys, enemies, buildings, frame, startSwing, stopSwing, webShot, punch, jump, reset, startWave,
+window.game = {skin:() => skin, flying:() => flying, weapon:() => weapon, swapWeapon, SHOP, owned, buy, money:() => money, setMoney:v => { money = v; },net, P, V, kick, flipKick, flipping:() => !!flip, raid, raidStats, gear, stunPods, keys, enemies, buildings, frame, startSwing, stopSwing, webShot, punch, jump, reset, startWave,
   state:() => ({grounded, wall:!!wall, tether:!!tether, zip:!!zip, hp, knocked, wave, playing}),
   look:(y,p) => { yaw = y; pitch = p; }};
 </script>
